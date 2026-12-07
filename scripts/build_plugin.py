@@ -8,9 +8,11 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = ["arduino_mcp.py", "wiring3d.py", "requirements.txt", "README.md", "LICENSE",
+FILES = ["arduino_mcp.py", "wiring3d.py", "pins.py", "snippets.py", "ros2_tools.py",
+         "serial_log.py", "scaffold.py", "codeindex.py", "plotter.py", "wokwi.py", "libfinder.py",
+         "calibrate.py", "sizereport.py", "requirements.txt", "README.md", "LICENSE",
          ".mcp.json", ".gitignore", "vscode-mcp.example.json"]
-DIRS = [".claude-plugin", "skills", "examples"]
+DIRS = [".claude-plugin", "skills", "examples", "ros2"]
 
 
 def main() -> int:

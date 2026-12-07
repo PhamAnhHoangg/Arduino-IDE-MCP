@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Arduino <-> ROS 2 serial bridge.
+
+The Arduino sketch (with RosBridge.h) talks over the normal USB cable using
+short text lines. This node turns them into ROS 2 topics:
+
+  board -> PC                         ROS 2
+  @PARTS us:s,servo:a,led:a           which parts the sketch drives (sent every 2 s)
+  @D us 23.4                          /arduino/us            std_msgs/Float32
+  @OK servo                           part answered / did its self-test
+  @ERR us no echo                     part failed, with the reason
+                                      /arduino/health        std_msgs/String (JSON, 1 Hz)
+                                      /diagnostics           diagnostic_msgs/DiagnosticArray
+  PC -> board
+  @C servo 90                    <-   /arduino/servo/cmd     std_msgs/Float32
+
+Run (ROS 2 sourced):   python3 arduino_bridge_node.py --port /dev/ttyACM0 --parts parts.json
+Try without ROS 2:     python3 arduino_bridge_node.py --mock < board_output.txt
+
+Why a serial bridge and not micro-ROS: micro-ROS does not run on the Mega 2560
+(8 KB RAM, AVR) and needs a special agent and library build; this bridge works
+with any board and the USB cable you already use.
+"""
+import argparse
+import json
+import sys
+import threading
+import time
+from pathlib import Path
+
+KINDS = {"s": "sensor", "a": "actuator", "sensor": "sensor", "actuator": "actuator"}
+
+
+class BridgeCore:
+    """Everything except ROS: parse lines, remember when each part last spoke.
+    Pure Python so it can be tested and used without ROS 2 installed."""
+
+    def __init__(self, expected: dict | None = None, timeout: float = 3.0):
+        # expected: {part_id: {"kind": sensor|actuator|passive, "label": str}}
+        self.expected = dict(expected or {})
+        self.timeout = timeout
+        self.declared: dict[str, str] = {}   # what the board says it drives
+        self.last: dict[str, dict] = {}      # part -> {"t", "value", "error", "ok"}
+        self.board_seen = None
+        self.other_lines = 0
+
+    def feed(self, line: str, now: float | None = None) -> tuple | None:
+        """Returns ("data", part, value) for sensor values, else None."""
+        now = time.time() if now is None else now
+        line = line.strip()
+        if not line.startswith("@"):
+            if line:
+                self.other_lines += 1
+            return None
+        self.board_seen = now
+        head, _, rest = line[1:].partition(" ")
+        head = head.upper()
+        if head == "PARTS":
+            for item in rest.replace(" ", "").split(","):
+                if item:
+                    pid, _, k = item.partition(":")
+                    self.declared[pid] = KINDS.get(k.lower(), "sensor")
+            return None
+        pid, _, arg = rest.partition(" ")
+        if not pid:
+            return None
+        st = self.last.setdefault(pid, {})
+        st["t"] = now
+        if head == "D":
+            try:
+                st["value"] = float(arg)
+            except ValueError:
+                st["error"] = f"bad value {arg!r}"
+                return None
+            st.pop("error", None)
+            return ("data", pid, st["value"])
+        if head == "OK":
+            st["ok"] = True
+            st.pop("error", None)
+        elif head == "ERR":
+            st["error"] = arg.strip() or "error"
+        return None
+
+    def health(self, now: float | None = None) -> dict:
+        """{part: {"state": OK|ERROR|SILENT|NEVER|NOT_IN_SKETCH|BY_EYE, "why": str, ...}}"""
+        now = time.time() if now is None else now
+        out = {}
+        ids = list(self.expected) + [p for p in list(self.declared) + list(self.last) if p not in self.expected]
+        for pid in dict.fromkeys(ids):
+            exp = self.expected.get(pid, {})
+            kind = exp.get("kind") or self.declared.get(pid, "sensor")
+            st = self.last.get(pid)
+            row = {"kind": kind, "label": exp.get("label", pid)}
+            if kind == "passive":
+                row.update(state="BY_EYE", why="can't report itself: check it is on the breadboard and wired")
+            elif st and st.get("error"):
+                row.update(state="ERROR", why=f"board says: {st['error']}")
+            elif st and now - st["t"] <= self.timeout:
+                row.update(state="OK", why="")
+                if "value" in st:
+                    row["value"] = st["value"]
+            elif st:
+                row.update(state="SILENT", why=f"spoke before, silent for {now - st['t']:.0f} s: loose wire or part stopped")
+            elif self.board_seen is None:
+                row.update(state="NO_BOARD", why="board sent nothing: wrong port, sketch without RosBridge, or not uploaded")
+            elif pid not in self.declared:
+                row.update(state="NOT_IN_SKETCH", why="in the wiring but the sketch never reports it (no bridge.sensor/bridge.actuator for it)")
+            else:
+                row.update(state="NEVER", why="sketch lists it but it never answered: not connected, wrong pin, or dead")
+            if pid not in self.expected and self.expected:
+                row["why"] = (row["why"] + "; " if row["why"] else "") + "not in the wiring spec"
+            out[pid] = row
+        return out
+
+
+def load_parts(path: str | None) -> dict:
+    """parts.json from the MCP `ros2 setup` (or any wiring spec)."""
+    if not path:
+        return {}
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(data, dict) and "parts" in data and isinstance(data["parts"], list):
+        data = data["parts"]
+    if isinstance(data, list):
+        return {p["id"]: {"kind": p.get("kind", "sensor"), "label": p.get("label", p["id"])} for p in data}
+    return data
+
+
+def run_mock(core: BridgeCore, stream) -> int:
+    for line in stream:
+        ev = core.feed(line)
+        if ev:
+            print(f"publish /arduino/{ev[1]} {ev[2]}")
+    print(json.dumps(core.health(), indent=1))
+    return 0
+
+
+def run_ros(args, core: BridgeCore) -> int:
+    import rclpy
+    import serial
+    from rclpy.node import Node
+    from std_msgs.msg import Float32, String
+    from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
+
+    class ArduinoBridge(Node):
+        def __init__(self):
+            super().__init__("arduino_bridge")
+            self.ser = serial.Serial(args.port, args.baud, timeout=0.1)
+            self.lock = threading.Lock()
+            self.pubs, self.subs = {}, {}
+            self.health_pub = self.create_publisher(String, "/arduino/health", 10)
+            self.diag_pub = self.create_publisher(DiagnosticArray, "/diagnostics", 10)
+            self.create_timer(1.0, self.tick)
+            threading.Thread(target=self.reader, daemon=True).start()
+            for pid, info in core.expected.items():
+                if info.get("kind") == "actuator":
+                    self.add_cmd(pid)
+            self.get_logger().info(f"bridge on {args.port} @ {args.baud}")
+
+        def add_cmd(self, pid):
+            if pid in self.subs:
+                return
+            self.subs[pid] = self.create_subscription(
+                Float32, f"/arduino/{pid}/cmd", lambda m, p=pid: self.send(p, m.data), 10)
+
+        def send(self, pid, value):
+            with self.lock:
+                self.ser.write(f"@C {pid} {value:g}\n".encode())
+
+        def reader(self):
+            buf = b""
+            while rclpy.ok():
+                buf += self.ser.read(256)
+                while b"\n" in buf:
+                    raw, buf = buf.split(b"\n", 1)
+                    ev = core.feed(raw.decode("utf-8", "replace"))
+                    if ev:
+                        pid = ev[1]
+                        if pid not in self.pubs:
+                            self.pubs[pid] = self.create_publisher(Float32, f"/arduino/{pid}", 10)
+                        self.pubs[pid].publish(Float32(data=float(ev[2])))
+                for pid, kind in list(core.declared.items()):
+                    if kind == "actuator":
+                        self.add_cmd(pid)
+
+        def tick(self):
+            h = core.health()
+            self.health_pub.publish(String(data=json.dumps(h)))
+            arr = DiagnosticArray()
+            arr.header.stamp = self.get_clock().now().to_msg()
+            lvl = {"OK": DiagnosticStatus.OK, "BY_EYE": DiagnosticStatus.OK, "SILENT": DiagnosticStatus.WARN}
+            for pid, row in h.items():
+                arr.status.append(DiagnosticStatus(
+                    level=lvl.get(row["state"], DiagnosticStatus.ERROR), name=f"arduino/{pid}",
+                    message=f"{row['state']} {row['why']}".strip(), hardware_id=args.port,
+                    values=[KeyValue(key="kind", value=row["kind"])]))
+            self.diag_pub.publish(arr)
+
+    rclpy.init()
+    node = ArduinoBridge()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()
+    return 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--port", default="/dev/ttyACM0", help="COM7 on Windows, /dev/ttyACM0 or /dev/ttyUSB0 on Linux")
+    ap.add_argument("--baud", type=int, default=115200)
+    ap.add_argument("--parts", help="parts.json written by the Arduino MCP `ros2 setup`")
+    ap.add_argument("--timeout", type=float, default=3.0, help="seconds of silence before a part counts as SILENT")
+    ap.add_argument("--mock", action="store_true", help="no ROS 2, no board: read board lines from stdin, print health")
+    args = ap.parse_args(argv)
+    core = BridgeCore(load_parts(args.parts), args.timeout)
+    return run_mock(core, sys.stdin) if args.mock else run_ros(args, core)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

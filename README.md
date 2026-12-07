@@ -183,6 +183,148 @@ For any other board, tell Claude ("use an Uno") or change the default in
   collapsed (`READY (x12)`), long paths shortened.
 </details>
 
+### Before the board: self-test, pins, simulation, size
+
+- **`selftest`** checks, in order: arduino-cli works, a board is detected (and which), its
+  board package is installed (`fix=True` installs it), and the Serial port opens. With
+  `upload=True` it loads a small ping sketch and checks the board answers `pong`.
+- **`pin_check`** prints every pin with what the code does with it, its name in the code and
+  what it is wired to, then lists problems: a pin wired to two parts, a motor on a pin without
+  PWM, a pin the board doesn't have, plus everything `project check` finds. It reads the
+  sketch folder's `wiring.json`, or a Wokwi `diagram.json`.
+- **`simulate`** runs the sketch in [Wokwi](https://wokwi.com) before you upload: it compiles for
+  the board in `diagram.json`, runs it for `seconds`, and gives PASS / FAIL on the Serial text
+  (`expect`, `fail_on`). It needs `wokwi-cli` and a free `WOKWI_CLI_TOKEN`
+  ([get one](https://wokwi.com/dashboard/ci)). Without them it tells you and still checks the
+  diagram's wiring against the sketch. Wokwi has no Nano 33 IoT, so a Nano 33 IoT sketch is
+  simulated on the diagram's Uno / Nano / Mega stand-in.
+- **`size`** compiles and shows flash and RAM as bars, the biggest functions and variables
+  (read from the `.elf`), and `NEAR LIMIT` when flash is over 90% or RAM over 75%. Give it a
+  folder of sketches to get one report per sketch.
+
+### Live plot and calibration
+
+- **`plot`** opens a chart in your browser that updates while the board runs (the same
+  `23,512` or `dist:23 pot:512` lines the Arduino Serial Plotter reads). Pause it, pick a time
+  window, hide a line. `plot stop` saves a CSV and a plot page and gives min/max/mean. It holds
+  the port while it runs; uploads and `serial` stop it for you. `seconds=10` records for 10
+  seconds and saves straight away.
+- **`calibrate`** finds the safe range of a servo or motor. `sweep` uploads a small calibrator
+  sketch and steps the servo out from 90 degrees. With a current sensor on an analog pin
+  (`sense_pin="A0"`) it stops where the current jumps (the servo is pushing on its end stop) and
+  backs off a few degrees; with the Motor Carrier's encoder it finds the lowest duty that turns
+  a motor. Without feedback it sweeps and asks you where it buzzed. `save` writes
+  `NAME_MIN` / `NAME_MAX` into your sketch. Re-upload your own sketch afterwards.
+- **`library find=<sketch>`** lists every library the sketch includes: installed (with
+  version), missing (with the Library Manager name to install, or `install=True`), or unknown.
+  **`library lock=<sketch>`** pins the versions in `libraries.lock` and as a `pinned` profile in
+  `sketch.yaml`, so `arduino-cli compile --profile pinned` builds with exactly those versions.
+
+### Projects, ROS 2, code index and snippets
+
+`project` starts a project folder and checks pins, power and ground; `ros2` bridges the board to ROS 2 over USB and finds parts that aren't answering; `explain` indexes and explains the code; `snippets` saves code to reuse; `log` records Serial to CSV.
+
+<details>
+<summary><b>Project checks: pins, power and wiring</b></summary>
+
+`project check` (and `check_sketch`, automatically) reads the sketch and finds:
+
+- two names on one pin (`SERVO_PIN = 9` and `LED_PIN = 9`), a pin used as input and output
+- `analogWrite` on a pin with no PWM, `attachInterrupt` on a pin that can't do interrupts
+- pins 0/1 used while Serial is on, I2C pins used while `Wire` is on
+- PWM pins the Servo library or `tone()` switch off (9/10 on the Uno, 44-46 on the Mega)
+- flash or RAM nearly full after compiling, with a tip to wrap texts in `F("...")`
+
+When the sketch folder has a `wiring.json` (the same spec `wiring_steps` draws), it also finds
+pins that are wired but not used in the code (or the other way round), a servo or motor powered
+from the board's 5V pin, a motor wired straight to a signal pin, and a missing shared ground
+between the board and a separate power supply.
+</details>
+
+<details>
+<summary><b>ROS 2 bridge and missing-part check</b></summary>
+
+The board talks to ROS 2 over the USB cable you already use. A small header,
+[`RosBridge.h`](ros2/RosBridge.h), sends short text lines; the bridge node
+[`arduino_bridge_node.py`](ros2/arduino_bridge_node.py) on the computer turns them into topics:
+
+| Board | ROS 2 topic |
+|---|---|
+| `bridge.data("us", cm)` | `/arduino/us` (`std_msgs/Float32`) |
+| `bridge.actuator("servo", setServo)` | `/arduino/servo/cmd` (`std_msgs/Float32`) |
+| `bridge.ok(..)` / `bridge.error("us", "no echo")` | `/arduino/health` (JSON) and `/diagnostics` |
+
+Why not micro-ROS: it doesn't run on the Mega 2560 (8 KB RAM) and needs its own agent and
+library build. The serial bridge works on the Mega, Uno and Nano 33 IoT with no extra library.
+
+`ros2 check` compares the parts in `wiring.json` with what the board reports and explains the gap:
+
+```
+MISSING-PART CHECK 'Face fan': 1 of 3 parts that can report are answering
+  NOT_IN_SKETCH servo (SG90, actuator)  in the wiring but the sketch never reports it
+  ERROR         us (HC-SR04, sensor)  board says: no echo (check VCC, GND, TRIG, ECHO)
+  OK            led (led, actuator)
+  BY_EYE        U1 (L293D, passive)  can't report itself: check it is on the breadboard and wired
+```
+
+It reads `/arduino/health` when ROS 2 and the bridge node run, and reads Serial directly when
+they don't, so the check works before ROS 2 is installed. Passive parts (chips, resistors, the
+power module) can't report themselves, so they are listed to check by eye. A servo or plain DC
+motor can't tell the board if it moved either: watch it, or use a motor with an encoder.
+
+**What you install for ROS 2** (on Windows): WSL2 with Ubuntu 24.04, then
+`sudo apt install ros-jazzy-ros-base python3-serial`, and
+[usbipd-win](https://github.com/dorssel/usbipd-win) to pass the Arduino's USB port into WSL.
+Then:
+
+```
+python3 ros2/arduino_bridge_node.py --port /dev/ttyACM0 --parts ros2/parts.json
+ros2 topic echo /arduino/health
+ros2 topic pub --once /arduino/servo/cmd std_msgs/msg/Float32 "{data: 90}"
+```
+
+Try it without ROS 2: `python ros2/arduino_bridge_node.py --mock < board_output.txt`.
+Example sketch: [`examples/ros2_bridge`](examples/ros2_bridge/ros2_bridge.ino).
+</details>
+
+<details>
+<summary><b>Code index and explainer</b></summary>
+
+`explain index` scans the sketch folder (or a library folder) and lists every function,
+class, pin setup (`pinMode`, `servo.attach`, `attachInterrupt`, `Serial.begin`) and global,
+with its file and line. It writes `CODE_INDEX.md` and puts a short comment index at the top
+of the main `.ino`, so you see where everything lives when you open the sketch:
+
+```
+// ===== CODE INDEX (made by Arduino MCP, re-run `explain index` to update) =====
+//  2 files. Ask Claude: explain <function name>
+//  functions:
+//    setServo                     line 44
+//    readCm                       line 54
+//    RosBridge::update            RosBridge.h line 48
+//  pin setup:
+//    servo.attach(SERVO_PIN)      line 69
+// ===== END CODE INDEX =====
+```
+
+Running it again refreshes that block instead of adding another one. `explain function`
+with a name gives Claude the facts about that function: where it is, its code, what it
+calls, who calls it (or which `attachInterrupt` / callback hands it over), and the pins and
+globals it uses. Claude then explains it in plain words.
+</details>
+
+<details>
+<summary><b>Snippets, libraries and logs</b></summary>
+
+- `snippets save` stores code as a plain `.ino` file with a name, tags and a one-line note in
+  `Documents/arduino-mcp-sketches/snippets` (change with `ARDUINO_SNIPPETS`). `insert` puts it
+  above `setup()` with its `#include`s moved to the top, or into its own `.h` file.
+- `library lock=<sketch>` writes `libraries.lock` with the version of every library the
+  sketch uses; `install` with that file (or `Servo@1.2.1`) installs exactly those versions.
+- `log` records Serial for a few seconds into a CSV file and opens a plot. It reads
+  `23,512` and Serial Plotter style `dist:23 pot:512` lines.
+</details>
+
 ### You stay the author
 
 When Claude publishes a project for you (commit, push, a GitHub repo or a
@@ -194,14 +336,25 @@ only as an assist tool in the README's Credits.
 
 | Tool | What it does |
 |---|---|
-| `check_sketch` | Compile + clear errors + extra checks. No board needed. `guide=True` also opens the parts page. |
+| `check_sketch` | Compile + clear errors + extra checks. No board needed. `guide=True` also opens a parts page (see below). |
 | `test_on_board` | Write, compile, upload, Serial test, PASS/FAIL in one call. Board and port auto-detected. |
 | `serial` | Send a line and/or read Serial output. |
-| `library` | Real functions of an installed library, list installed libraries, or search the Library Manager. |
+| `library` | Real functions of an installed library, search the Library Manager (versions, headers), `find` what a sketch needs, `lock` exact versions in `sketch.yaml`. |
 | `install` | Install a board core (`arduino:samd`) or a library (`Servo`). |
 | `boards` | arduino-cli status and connected boards, or search a board's FQBN. |
 | `ide` | Arduino IDE window (Windows): `open`, `type` the code in, press `verify` / `upload`. |
-| `wiring_steps` | Open the 3D step-by-step breadboard wiring page. |
+| `wiring_steps` | Opens a 3D step-by-step breadboard wiring page in your browser (see below). |
+| `project` | `new`: a project folder with sketch, `sketch.yaml`, `wiring.json`, `libraries.lock`, README. `check`: pin conflicts, power and ground problems, sketch vs wiring. |
+| `snippets` | Save code under a name with tags, find it again, put it into a sketch. |
+| `ros2` | ROS 2 serial bridge for your board, and the missing-part check (see below). |
+| `log` | Record Serial to a CSV file and open a plot of it. |
+| `explain` | Code index (every function, class, pin setup and global with file and line) and a plain-words explanation of any function. |
+| `plot` | Live Serial plotter in your browser; `stop` saves a CSV and a plot page. |
+| `pin_check` | Pins used twice, PWM on a non-PWM pin, pin clashes, sketch vs `wiring.json` / Wokwi `diagram.json`, and a pin table. |
+| `simulate` | Run the sketch in a Wokwi simulation before uploading (PASS / FAIL on Serial text). |
+| `calibrate` | Find a servo's safe min/max angle (or a motor's start duty) and write them into the sketch. |
+| `size` | Flash and RAM per sketch, biggest functions and variables, warning near the limit. |
+| `selftest` | Board detected? Core installed? Does it answer over Serial? |
 
 ## Example prompts
 
@@ -211,6 +364,9 @@ only as an assist tool in the README's Credits.
 - "Run `examples/serial_selftest` on my board, send `ping`, expect `READY` and `pong`."
 - "What functions does the ArduinoMotorCarrier library have for servos?"
 - "Show me how to wire it step by step."
+- "Run a self-test on my board."
+- "Plot the sensor values live while I move my hand."
+- "Check my pins before I upload."
 
 > **Tip:** have the sketch print clear markers like `READY` or `TEST ok`,
 > repeatedly or in reply to a command. Output in the first second after reset
@@ -302,6 +458,9 @@ Optional environment variables, added with `-e` in `claude mcp add`
 |---|---|---|
 | `ARDUINO_CLI` | Full path to `arduino-cli` if it isn't found automatically | PATH, `Program Files\Arduino CLI`, WinGet, Arduino IDE 2 |
 | `ARDUINO_FQBN` | Default board | `arduino:samd:nano_33_iot` |
+| `ARDUINO_SNIPPETS` | Folder for saved snippets | `Documents/arduino-mcp-sketches/snippets` |
+| `WOKWI_CLI_TOKEN` | Token for `simulate` (free, from wokwi.com/dashboard/ci) | not set: only the offline diagram check runs |
+| `ROS_DISTRO` | ROS 2 version the `ros2` tool looks for (also inside WSL) | `jazzy` |
 
 ## Troubleshooting
 
@@ -326,23 +485,43 @@ Optional environment variables, added with `-e` in `claude mcp add`
 <summary><b>What is tested (early version)</b></summary>
 
 **Tested** (Linux, Python `mcp` 1.x, through a real MCP client):
-- The server starts and all 8 tools load.
-- The `wiring_steps` page in Chromium (steps, Show all, tilt) with the face fan example.
-- The plugin passes `claude plugin validate`, installs from the marketplace,
-  shows as connected in `claude mcp list`, and auto-installs its Python packages.
-- Compile-error parsing, hints and extra checks, using real `g++` errors.
+- The server starts and all 19 tools load.
+- v0.11 tools with a **real arduino-cli 1.1.1 and a real AVR compiler** (Linux): `size`
+  (real flash/RAM and biggest symbols for the face fan and face tracker sketches),
+  `pin_check` and `simulate`'s diagram check on real project diagrams, `library find`/`lock`,
+  `selftest` with no board plugged in, and the calibrator sketches compile.
+- The live `plot` page, rendered in Chromium while data streams in.
+- `plot`, `selftest`, `calibrate` against a **simulated** board (a pseudo-terminal that answers
+  like the calibrator / ping sketch), through a real MCP client.
+- The `wiring_steps` page, rendered in Chromium (steps, Show all, tilt), with the face fan example.
+- The plugin passes `claude plugin validate`, installs in Claude Code from the
+  marketplace, shows as connected in `claude mcp list`, and auto-installs its
+  Python packages into a fresh Python environment.
+- Compile-error parsing, hints and extra checks, using real `g++` compiler errors.
 - `library` against the real ArduinoMotorCarrier library source.
-- `test_on_board` and `serial` against a **simulated** serial board.
+- `test_on_board` and `serial` against a **simulated** serial board
+  (PASS, FAIL, compile failure, send and reply).
+- Pin, power and wiring checks, snippets, project scaffolding, CSV logging, and the
+  missing-part check, with unit tests and through a real MCP client.
+- The ROS 2 bridge logic and its `--mock` mode. The ROS 2 side itself (rclpy) is **not tested
+  yet**: ROS 2 wasn't available where this was built.
 
 **Tested on a real Windows PC** (Claude desktop app, Arduino IDE 2.3.11, arduino-cli 1.6.0):
 - Real compiles for the Nano 33 IoT and the Mega 2560, board and port auto-detection.
-- A real upload to a Nano 33 IoT, and the [face fan](https://github.com/PhamAnhHoangg/ELEGOO-2560-fan-OpenCV) running on a Mega 2560.
-- `ide open` and `ide type`.
+- The `examples/ros2_bridge` sketch with `RosBridge.h` compiles for the Mega 2560 and the Nano 33 IoT.
+- A real upload to a Nano 33 IoT, and the face fan running on a Mega 2560
+  ([see the project](https://github.com/PhamAnhHoangg/ELEGOO-2560-fan-OpenCV)).
+- `ide open` and `ide type` (the code is typed into the Arduino IDE editor and saved).
 
 **Not tested yet:**
-- macOS with a real board (the unit tests pass on macOS in GitHub Actions).
-- Finding the arduino-cli bundled in Arduino IDE 2.
-- Reading the result of `ide verify/upload`.
+- macOS.
+- Finding the arduino-cli bundled in Arduino IDE 2 (tested only with a separate arduino-cli).
+- Reading the result of `ide verify/upload` (the IDE button is pressed, the result isn't read).
+- v0.11 on a real board: `selftest upload=True`, `calibrate` sweeps on a real servo or motor
+  (and the Motor Carrier calibrator), `plot` on a real port.
+- A real Wokwi simulation run (needs wokwi-cli and a token; only the "not installed" path and the
+  command it builds are tested).
+- Library Manager search and install for real (the build machine couldn't reach the library index).
 
 If you try it, please [open an issue](https://github.com/PhamAnhHoangg/Arduino-IDE-MCP/issues/new/choose) with what worked or broke.
 </details>

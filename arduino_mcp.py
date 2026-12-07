@@ -57,6 +57,9 @@ _ensure_packages()
 
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pins  # noqa: E402
+
 DEFAULT_FQBN = os.environ.get("ARDUINO_FQBN", "arduino:samd:nano_33_iot")
 WORK = Path(tempfile.gettempdir()) / "arduino_mcp"
 SCRATCH = Path.home() / "Documents" / "arduino-mcp-sketches"
@@ -392,6 +395,7 @@ def _compile(sk: "Sketch", fqbn: str) -> tuple[bool, str]:
     mem = " ".join(re.findall(r"\((\d+%)\)", usage))
     parts = [f"{'COMPILE OK' if ok else 'COMPILE FAILED'} {sk.ino.name} for {fqbn} in {secs:.0f}s"
              + (f" (flash/RAM {mem})" if mem else "")]
+    parts += _memory_warnings(usage, sk)
     if errors:
         parts.append(_fmt(errors[:8], "ERROR"))
     if warnings:
@@ -407,6 +411,27 @@ def _compile(sk: "Sketch", fqbn: str) -> tuple[bool, str]:
     if not ok and not errors:  # a failure we couldn't parse: show raw tail
         parts.append(sk.fix_paths(out[-1200:]))
     return ok, "\n".join(parts)
+
+
+def _memory_warnings(usage: str, sk: "Sketch") -> list[str]:
+    """Flash/RAM report: warn when the sketch is close to full."""
+    m_flash = re.search(r"Sketch uses (\d+) bytes \((\d+)%\)", usage)
+    m_ram = re.search(r"Global variables use (\d+) bytes \((\d+)%\).*?leaving (-?\d+) bytes", usage)
+    out = []
+    if m_flash and int(m_flash.group(2)) >= 90:
+        out.append(f"MEMORY WARNING: flash {m_flash.group(2)}% full. Remove unused libraries or debug prints.")
+    if m_ram:
+        pct, left = int(m_ram.group(2)), int(m_ram.group(3))
+        if pct >= 75:
+            try:
+                src = sk.ino.read_text(encoding="utf-8", errors="replace")
+                plain = len(re.findall(r'Serial\.print(?:ln)?\s*\(\s*"', src))
+            except Exception:
+                plain = 0
+            tip = (f" {plain} Serial.print(\"...\") texts sit in RAM: wrap them as F(\"...\")." if plain else "")
+            out.append(f"MEMORY WARNING: RAM {pct}% used, {left} bytes left for local variables. Below ~"
+                       f"300 bytes the board can crash or reset at random.{tip}")
+    return out
 
 
 # ---- static checks (no board, no compiler): things the compiler won't catch
@@ -447,6 +472,8 @@ def _find_port(port: str, wait: float = 6.0) -> str:
     from serial.tools import list_ports
     end = time.time() + wait
     while time.time() < end:
+        if os.name != "nt" and os.path.exists(port):  # Linux/macOS: the device file is back
+            return port
         names = [p.device for p in list_ports.comports()]
         if port in names:
             return port
@@ -603,18 +630,97 @@ def install_core(core: str = "arduino:samd") -> str:
 
 
 def search_libraries(query: str) -> str:
-    """Search Library Manager (names only)."""
-    _, out = _exec(["lib", "search", query, "--names"], 120)
-    return out[:1500]
+    """Search Library Manager: name, newest version, headers, one-line summary."""
+    import libfinder as lf
+    res = _lib_search(query)
+    if not res:
+        c, out = _exec(["lib", "search", query, "--names"], 120)
+        if c != 0 and "index" in out:
+            return ("Library Manager list could not be downloaded (no internet, or downloads.arduino.cc is "
+                    "blocked). Installed libraries still work: library with no args lists them.")
+        return out[:1500]
+    q = query.lower().replace(" ", "")
+    res.sort(key=lambda r: (r["name"].lower().replace(" ", "") != q, q not in r["name"].lower().replace(" ", "")))
+    return lf.fmt_search(res)
+
+
+def _installed_libs() -> dict:
+    """{library name: version} of installed libraries."""
+    _, out = _exec(["lib", "list", "--format", "json"], 60)
+    try:
+        data = json.loads(out[out.index("{") if out.lstrip().startswith("{") else out.index("["):])
+    except Exception:
+        return {}
+    libs = data.get("installed_libraries", []) if isinstance(data, dict) else data
+    return {e.get("library", e).get("name", ""): e.get("library", e).get("version", "") for e in libs or []}
 
 
 def install_library(name: str) -> str:
-    """Install a library by exact name, e.g. 'ArduinoMotorCarrier'."""
-    _, out = _exec(["lib", "list"], 60)
-    if re.search(rf"^{re.escape(name)}\s", out, re.M):
-        return f"{name} already installed."
+    """Install a library by exact name, e.g. 'ArduinoMotorCarrier', or a pinned
+    version 'Servo@1.2.1'."""
+    lib, _, ver = name.partition("@")
+    have = _installed_libs().get(lib)
+    if have and (not ver or have == ver):
+        return f"{lib} {have} already installed."
     c, out = _exec(["lib", "install", name], 600)
-    return f"{name} installed." if c == 0 else "FAILED:\n" + out[-1500:]
+    return (f"{name} installed" + (f" (was {have})" if have else "") + ".") if c == 0 else "FAILED:\n" + out[-1500:]
+
+
+def lock_libraries(sketch_path: str) -> str:
+    """Write libraries.lock next to the sketch: every library it #includes,
+    with the version installed now. `install` with that file installs them again."""
+    sk = Sketch(sketch_path)
+    try:
+        src = "\n".join(f.read_text(encoding="utf-8", errors="replace")
+                        for f in sk.src_dir.iterdir() if f.suffix in (".ino", ".h", ".cpp"))
+    finally:
+        sk.cleanup()
+    import libfinder as lf
+    _, out = _exec(["lib", "list", "--format", "json"], 60)
+    installed = lf.parse_installed(out)  # {name: {version, includes}}
+    own = {f.stem for f in sk.src_dir.iterdir() if f.suffix in (".h", ".hpp")}
+    pinned, unknown = [], []
+    for h in lf.headers(src):
+        if h in BUILTIN_LIBS or h in own:
+            continue
+        n = lf.installed_for(h, installed)
+        pin = f"{n}@{installed[n]['version']}" if n else ""
+        if pin and pin not in pinned:
+            pinned.append(pin)
+        elif not n:
+            unknown.append(h)
+    pinned.sort()
+    lock = sk.src_dir / "libraries.lock"
+    lock.write_text("# one library per line: Name@version (install with: install name=<this file>)\n"
+                    + "\n".join(pinned) + "\n", encoding="utf-8")
+    _step(f"wrote {lock}")
+    fqbn = _sketch_yaml(sk.src_dir).get("default_fqbn") or _resolve("", "", None, need_port=False)[1]
+    core = ":".join(fqbn.split(":")[:2])
+    _, cores = _exec(["core", "list"], 60)
+    m = re.search(rf"^{re.escape(core)}\s+(\S+)", cores, re.M)
+    yml = lf.write_profile(sk.src_dir, fqbn, core, m.group(1) if m else "",
+                           [tuple(p.split("@", 1)) for p in pinned])
+    _step(f"wrote profile '{lf.PROFILE}' in {yml}")
+    msg = (f"LOCKED {len(pinned)} libraries in {lock} and sketch.yaml profile '{lf.PROFILE}'"
+           + (f" (core {core} {m.group(1)})" if m else "") + ": " + (", ".join(pinned) or "none")
+           + f"\nBuild with exactly these: arduino-cli compile --profile {lf.PROFILE}")
+    if unknown:
+        msg += f"\nNot matched to an installed library (bundled with the board, or name differs): {', '.join(unknown)}"
+    return msg
+
+
+def install_from_lock(path: str) -> str:
+    p = Path(path).expanduser()
+    if p.is_dir():
+        if not (p / "libraries.lock").exists() and (p / "sketch.yaml").exists():
+            import libfinder as lf
+            wanted = lf.read_profile(p)
+            return "\n".join(install_library(w) for w in wanted) if wanted else f"{p} has no pinned libraries."
+        p = p / "libraries.lock"
+    wanted = [l.strip() for l in p.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
+    if not wanted:
+        return f"{p} lists no libraries."
+    return "\n".join(install_library(w) for w in wanted)
 
 
 def library_api(library: str = "", filter: str = "") -> str:
@@ -672,7 +778,14 @@ def _check_sketch(sketch_path: str = "", code: str = "", fqbn: str = "",
         _, fqbn = _resolve("", fqbn, sk.dir if not sk.tmp else None, need_port=False)
         ide = _open_in_ide(sk.ino, fqbn=fqbn) if show_in_ide else ""
         ok, report = _compile(sk, fqbn)
-        notes = _static_checks(sk.ino.read_text(encoding="utf-8", errors="replace"), fqbn)
+        src = sk.ino.read_text(encoding="utf-8", errors="replace")
+        notes = _static_checks(src, fqbn) + pins.check_pins(src, fqbn)
+        spec_file = sk.src_dir / "wiring.json"
+        if spec_file.exists():  # project made with `project new`: compare the code with the wiring
+            try:
+                notes += pins.check_wiring(src, fqbn, json.loads(spec_file.read_text(encoding="utf-8")))
+            except Exception as e:
+                notes.append(f"wiring.json could not be read: {e}")
         if notes:
             report += "\nLIKELY PROBLEMS:\n" + "\n".join(f"- {n}" for n in notes)
         return (ide + "\n" if ide else "") + report
@@ -712,6 +825,9 @@ def _test_on_board(port: str = "", sketch_path: str = "", code: str = "", fqbn: 
         if sk:
             sk.cleanup()
         return str(e)
+    note = _release_port(port)
+    if note:
+        head.append(note)
     if upload:
         try:
             if show_in_ide:
@@ -770,6 +886,7 @@ def _serial(port: str = "", text: str = "", baud: int = 115200, seconds: float =
         port, _ = _resolve(port, "x", None, need_port=True)
     except NeedInput as e:
         return str(e)
+    _release_port(port)
     try:
         with _open_serial(port, baud) as s:
             _step(f"serial {port} @ {baud} opened")
@@ -1533,14 +1650,23 @@ def boards(search: str = "") -> str:
 
 @tool
 def install(name: str) -> str:
-    """Install a board core ('arduino:samd') or a library ('Servo')."""
+    """Install a board core ('arduino:samd'), a library ('Servo', pinned 'Servo@1.2.1'),
+    or every library in a libraries.lock file / project folder."""
+    if name.endswith(".lock") or Path(name).expanduser().is_dir():
+        return install_from_lock(name)
     return install_core(name) if re.fullmatch(r"[\w.-]+:[\w.-]+", name) else install_library(name)
 
 
 @tool
-def library(name: str = "", filter: str = "", search: str = "") -> str:
-    """Real functions of installed library `name` (filter narrows). search: find libraries.
-    No args: list installed. Use before calling unfamiliar library functions."""
+def library(name: str = "", filter: str = "", search: str = "", lock: str = "", find: str = "",
+            install: bool = False) -> str:
+    """Real functions of installed library `name` (filter narrows). search: find libraries (version,
+    headers). No args: list installed. find=sketch path: which libraries it needs, installed or
+    missing (install=True installs them). lock=sketch path: pin versions in sketch.yaml + libraries.lock."""
+    if find:
+        return find_libraries(find, install)
+    if lock:
+        return lock_libraries(lock)
     return search_libraries(search) if search else library_api(name, filter)
 
 
@@ -1562,6 +1688,640 @@ def ide(action: str, code: str = "", sketch_path: str = "") -> str:
         name = Path(sketch_path).stem if sketch_path else ""
         return ide_button(action=a, sketch_name=name)
     return "action must be open, type, verify or upload."
+
+
+# ================================================================ v0.10 tools
+
+SNIPPETS = Path(os.environ.get("ARDUINO_SNIPPETS", str(SCRATCH / "snippets")))
+
+
+@tool
+def snippets(action: str = "list", name: str = "", code: str = "", tags: list[str] = [], about: str = "",
+             query: str = "", sketch_path: str = "", function: str = "", where: str = "inline") -> str:
+    """Saved code snippets (plain .ino files in Documents/arduino-mcp-sketches/snippets).
+    action: save (name + code, or sketch_path + function to cut one out; tags, about) | list (tags
+    filter) | find (query) | get (name) | insert (name into sketch_path; where=inline puts it above
+    setup(), where=file makes <name>.h + #include) | delete (name)."""
+    import snippets as sn
+    st = sn.Store(SNIPPETS)
+    a = action.lower().strip()
+    if a == "save":
+        if not code and sketch_path:
+            src = Sketch(sketch_path).ino.read_text(encoding="utf-8", errors="replace")
+            code = sn.extract_function(src, function) if function else src
+            name = name or function
+        out = st.save(name, code, list(tags), about)
+    elif a == "list":
+        out = sn.fmt_list(st.find(tags=list(tags)))
+    elif a == "find":
+        out = sn.fmt_list(st.find(query or name, list(tags)))
+    elif a == "get":
+        s = st.get(name)
+        out = sn.fmt_list([s]) + "\n" + s["code"]
+    elif a == "insert":
+        if not sketch_path:
+            return "Give sketch_path (the sketch to put the snippet in)."
+        out = st.insert(name, Sketch(sketch_path).ino, where)
+    elif a == "delete":
+        out = st.delete(name)
+    else:
+        return "action must be save, list, find, get, insert or delete."
+    _step(f"snippets {a} in {SNIPPETS}")
+    return out
+
+
+def _spec_for(wiring: str, sketch_path: str) -> tuple[dict, Path | None]:
+    import ros2_tools as rt
+    folder = None
+    if sketch_path:
+        p = Path(sketch_path).expanduser()
+        folder = p if p.is_dir() else p.parent
+    if wiring:
+        return rt.load_spec(wiring), folder
+    if folder and (folder / "wiring.json").exists():
+        return rt.load_spec(folder / "wiring.json"), folder
+    raise ValueError("Give wiring (a wiring.json path, or the parts list) or a sketch_path whose folder has wiring.json.")
+
+
+@tool
+def ros2(action: str = "check", wiring: str = "", sketch_path: str = "", port: str = "",
+         seconds: float = 5, board_lines: list[str] = []) -> str:
+    """ROS 2 serial bridge (any board, no micro-ROS). setup: copy RosBridge.h + bridge node +
+    parts.json into the sketch folder. check: every part the wiring spec needs vs what answers
+    (ROS 2 /arduino/health if the node runs, else reads Serial): MISSING / SILENT / ERROR / BY_EYE.
+    wiring: wiring.json path (default: sketch folder). board_lines: test with given board output."""
+    import ros2_tools as rt
+    spec, folder = _spec_for(wiring, sketch_path)
+    parts = rt.expected_parts(spec)
+    a = action.lower().strip()
+    if a == "setup":
+        target = folder or (Path(wiring).expanduser().parent if wiring else SCRATCH / "ros2_project")
+        out = rt.setup(target, spec, port)
+        _step(f"ros2 setup in {target}")
+        return out
+    if a != "check":
+        return "action must be setup or check."
+    title = f"'{spec.get('title', '')}'" if spec.get("title") else ""
+    if board_lines:
+        return rt.report(title, parts, rt.health_from_lines(parts, list(board_lines)), "from the given board lines")
+    note = ""
+    if rt.find_ros2():
+        h, note = rt.health_from_ros(parts)
+        _step("asked ROS 2 for /arduino/health")
+        if h is not None:
+            return rt.report(title, parts, h, note)
+    else:
+        note = "ROS 2 not installed here"
+    try:
+        port, _ = _resolve(port, "x", None, need_port=True)
+    except NeedInput as e:
+        return f"{note}. {e}"
+    try:
+        with _open_serial(port, 115200, retries=2) as s:
+            text = _read_until(s, min(max(seconds, 2.5), 30), [], [], max_chars=40000)
+        _step(f"read {len(text)} chars from {port}")
+    except Exception as e:
+        return f"{note}. " + _port_hint(str(e), port)
+    rep = rt.report(title, parts, rt.health_from_lines(parts, text.splitlines(), timeout=seconds + 1),
+                    f"{note}; read Serial on {port} for {seconds:g} s")
+    return rep + ("\n" + rt.install_hint() if not rt.find_ros2() else "")
+
+
+@tool
+def log(seconds: float = 10, port: str = "", baud: int = 115200, send: str = "", name: str = "",
+        plot: bool = True) -> str:
+    """Record Serial to a CSV file (+ a plot page in the browser). Reads lines like '23,512' or
+    'dist:23 pot:512' (Serial Plotter style). Returns min/max/mean per column."""
+    import serial_log as sl
+    try:
+        port, _ = _resolve(port, "x", None, need_port=True)
+    except NeedInput as e:
+        return str(e)
+    timed, buf = [], b""
+    _release_port(port)
+    try:
+        with _open_serial(port, baud, retries=2) as s:
+            if send:
+                s.write((send + "\n").encode())
+            t0 = time.time()
+            end = t0 + min(max(seconds, 1), 600)
+            while time.time() < end and len(timed) < 200000:
+                buf += s.read(1024)
+                while b"\n" in buf:
+                    raw, buf = buf.split(b"\n", 1)
+                    timed.append((time.time() - t0, raw.decode("utf-8", errors="replace")))
+    except Exception as e:
+        return _port_hint(str(e), port)
+    cols, rows, skipped = sl.to_rows(timed)
+    stem = re.sub(r"\W+", "_", name).strip("_") or time.strftime("log_%Y%m%d_%H%M%S")
+    csv_path = SCRATCH / "logs" / f"{stem}.csv"
+    sl.write_csv(csv_path, cols, rows)
+    _step(f"logged {len(rows)} rows from {port} to {csv_path}")
+    out = [f"LOG: {len(rows)} rows, columns {', '.join(cols) or 'none'} -> {csv_path}"
+           + (f" ({skipped} text lines skipped)" if skipped else "")] + sl.stats(cols, rows)
+    if plot and rows:
+        page = csv_path.with_suffix(".html")
+        page.write_text(sl.plot_html(stem, cols, rows), encoding="utf-8")
+        out.append(f"PLOT: {page}")
+        try:
+            import webbrowser
+            webbrowser.open(page.as_uri())
+        except Exception:
+            pass
+    return "\n".join(out)
+
+
+@tool
+def project(action: str = "new", name: str = "", board: str = "mega", parts: list = [], about: str = "",
+            ros2: bool = False, sketch_path: str = "", folder: str = "") -> str:
+    """new: make a project folder (name.ino, sketch.yaml, wiring.json, libraries.lock, README).
+    parts: [{id,type,label,pin}] (types as in wiring_steps) or plain names; ros2=True adds the bridge.
+    check (sketch_path): pin conflicts, PWM/interrupt pins, power + shared GND, sketch vs wiring.json."""
+    import scaffold
+    a = action.lower().strip()
+    if a == "new":
+        root = Path(folder).expanduser() if folder else SCRATCH
+        path, made = scaffold.new_project(root, name, board, list(parts), about, ros2)
+        if ros2:
+            import ros2_tools as rt
+            rt.setup(path, json.loads((path / "wiring.json").read_text(encoding="utf-8")))
+            made += ["RosBridge.h", "ros2/"]
+        _step(f"made project {path}")
+        return (f"PROJECT {path}: " + ", ".join(made)
+                + "\nNEXT: write the sketch, fill wiring.json steps, then check_sketch and wiring_steps.")
+    if a == "check":
+        sk = Sketch(sketch_path)
+        try:
+            src = sk.ino.read_text(encoding="utf-8", errors="replace")
+            fqbn = _sketch_yaml(sk.src_dir).get("default_fqbn", "")
+            spec = sk.src_dir / "wiring.json"
+            if not fqbn and spec.exists():  # no sketch.yaml: trust the board named in the wiring
+                fqbn = pins.board_fqbn(json.loads(spec.read_text(encoding="utf-8")).get("board", ""))
+            if not fqbn:
+                try:
+                    _, fqbn = _resolve("", "", None, need_port=False)
+                except Exception:
+                    fqbn = DEFAULT_FQBN
+        finally:
+            sk.cleanup()
+        notes = pins.check_pins(src, fqbn)
+        if spec.exists():
+            notes += pins.check_wiring(src, fqbn, json.loads(spec.read_text(encoding="utf-8")))
+        else:
+            notes.append("No wiring.json next to the sketch, so wiring and power were not checked.")
+        return f"PROJECT CHECK {sk.ino.name} ({fqbn}): " + ("no problems found." if not notes else
+                                                         f"{len(notes)} thing{'s' if len(notes) > 1 else ''} to look at\n" + "\n".join(f"- {n}" for n in notes))
+    return "action must be new or check."
+
+
+@tool
+def explain(action: str = "index", name: str = "", sketch_path: str = "", header: bool = True) -> str:
+    """Code index + explainer for a sketch folder (or a library folder). action: index = list every
+    function, class, pin setup and global with file:line, write CODE_INDEX.md, and (header=True) a
+    comment index at the top of the main .ino | function = facts about `name`: where, code, what it
+    calls, who calls it, pins + globals it uses. Explain it to the user in plain words from these facts."""
+    import codeindex as ci
+    p = Path(sketch_path).expanduser()
+    if not sketch_path or not p.exists():
+        return "Give sketch_path (a .ino file or a sketch/library folder)."
+    folder = p if p.is_dir() else p.parent
+    a = action.lower().strip()
+    if a == "index":
+        ino = None
+        if header:
+            try:
+                ino = Sketch(str(p)).ino
+            except Exception:
+                ino = None  # a library folder: no main .ino, no header
+        if ino:
+            ci.write_header(ino, folder)
+            _step(f"wrote the code index at the top of {ino.name}")
+        idx = ci.build_index(folder)
+        (folder / "CODE_INDEX.md").write_text(ci.index_text(idx, markdown=True) + "\n", encoding="utf-8")
+        _step(f"wrote {folder / 'CODE_INDEX.md'}")
+        text = ci.index_text(idx)
+        return text[:6000] + ("\n...(cut; full list in CODE_INDEX.md)" if len(text) > 6000 else "")
+    if a in ("function", "explain"):
+        if not name:
+            return "Give name (the function, class or variable to explain)."
+        return ci.explain(ci.build_index(folder), name)
+    return "action must be index or function."
+
+
+# ================================================================ v0.11 tools
+
+_PLOTTERS: dict = {}
+
+
+def _release_port(port: str) -> str:
+    """Stop a live plotter that holds `port`, so upload/serial can use it."""
+    p = _PLOTTERS.pop(port, None)
+    if not p:
+        return ""
+    res = p.stop()
+    _step(f"stopped the live plot on {port} (saved {res['csv']})")
+    return f"(Stopped the live plot on {port} first; saved {res['csv'].name}.)"
+
+
+def _plot_summary(res: dict, title: str) -> str:
+    out = [f"{title}: {res['rows']} samples over {res['seconds']:.1f} s, columns {', '.join(res['cols']) or 'none'}"
+           + (f" ({res['skipped']} text lines skipped)" if res["skipped"] else ""),
+           f"SAVED: {res['csv']} and {res['page']}"] + res["stats"]
+    if res.get("error"):
+        out.append(f"Stopped early: {res['error']}")
+    if not res["rows"]:
+        out.append("No numbers seen. Print lines like `23,512` or `dist:23 pot:512` with Serial.println.")
+    return "\n".join(out)
+
+
+@tool
+def plot(action: str = "start", port: str = "", baud: int = 115200, seconds: float = 0, name: str = "",
+         lines: list[str] = []) -> str:
+    """Live Serial plotter in the browser (numbers like '23,512' or 'dist:23 pot:512').
+    start: chart updates live until stop (seconds>0: record that long, then save). stop: save CSV
+    + plot page, give min/max/mean. status. lines: plot given text instead of a board."""
+    import plotter
+    a = action.lower().strip()
+    stem = re.sub(r"\W+", "_", name).strip("_") or time.strftime("plot_%Y%m%d_%H%M%S")
+    out_dir = SCRATCH / "logs"
+    if lines:
+        p = plotter.Plotter(lambda: b"", stem, out_dir)
+        for i, ln in enumerate(lines):
+            p.feed(ln, t=i * 0.1)
+        res = p.save()
+        _step(f"plotted {len(lines)} given lines")
+        return _plot_summary(res, "PLOT")
+    if a == "status":
+        if not _PLOTTERS:
+            return "No live plot running."
+        return "\n".join(f"LIVE on {pt}: {p.url} ({len(p.rows)} samples)" for pt, p in _PLOTTERS.items())
+    if a == "stop":
+        if not _PLOTTERS:
+            return "No live plot running."
+        keys = [port] if port in _PLOTTERS else list(_PLOTTERS)
+        return "\n".join(_plot_summary(_PLOTTERS.pop(k).stop(), f"PLOT {k}") for k in keys)
+    if a != "start":
+        return "action must be start, stop or status."
+    try:
+        port, _ = _resolve(port, "x", None, need_port=True)
+    except NeedInput as e:
+        return str(e)
+    _release_port(port)
+    try:
+        s = _open_serial(port, baud, retries=2)
+    except Exception as e:
+        return _port_hint(str(e), port)
+    p = plotter.Plotter(lambda: s.read(1024), stem, out_dir, close=s.close, port=port).start(serve=seconds <= 0)
+    _step(f"serial {port} @ {baud} opened for plotting")
+    if seconds > 0:
+        time.sleep(min(seconds, 600))
+        return _plot_summary(p.stop(), f"PLOT {port}")
+    _PLOTTERS[port] = p
+    try:
+        import webbrowser
+        webbrowser.open(p.url)
+        _step(f"opened {p.url}")
+    except Exception:
+        pass
+    return (f"LIVE PLOT: {p.url} (reading {port} @ {baud}). It holds the port: call plot action=stop to "
+            f"save it (upload/test_on_board stop it for you).")
+
+
+def _wiring_for(sk: "Sketch", wiring: str) -> tuple[dict | None, str]:
+    """Wiring spec from a path (wiring.json or Wokwi diagram.json) or the sketch folder."""
+    import wokwi
+    cands = [Path(wiring).expanduser()] if wiring else [sk.src_dir / "wiring.json", sk.src_dir / "diagram.json"]
+    for c in cands:
+        if c.is_dir():
+            c = next((c / f for f in ("wiring.json", "diagram.json") if (c / f).exists()), c / "wiring.json")
+        if c.exists():
+            data = json.loads(c.read_text(encoding="utf-8"))
+            return (wokwi.to_spec(data) if "connections" in data else data), c.name
+    if wiring:
+        raise FileNotFoundError(f"Wiring file not found: {wiring}")
+    return None, ""
+
+
+@tool
+def pin_check(sketch_path: str = "", code: str = "", wiring: str = "", fqbn: str = "") -> str:
+    """Pin conflict check (no board): pins used twice in the sketch or wired to two parts, PWM on
+    non-PWM pins, interrupt/Serial/I2C pin clashes, sketch vs wiring. wiring: wiring.json or Wokwi
+    diagram.json (default: the sketch folder's). Gives a pin table."""
+    sk = Sketch(sketch_path, code)
+    try:
+        src = sk.ino.read_text(encoding="utf-8", errors="replace")
+        spec, spec_name = _wiring_for(sk, wiring)
+        if not fqbn:
+            fqbn = _sketch_yaml(sk.src_dir).get("default_fqbn", "") or (
+                pins.board_fqbn(spec.get("board", "")) if spec else "") or DEFAULT_FQBN
+    finally:
+        sk.cleanup()
+    notes = pins.check_pins(src, fqbn)
+    if spec:
+        notes = pins.check_wiring_conflicts(spec, fqbn) + notes + pins.check_wiring(src, fqbn, spec)
+    table = pins.pin_table(src, fqbn, spec)
+    head = (f"PIN CHECK {sk.ino.name} ({pins.board_info(fqbn)['name']}"
+            + (f", wiring from {spec_name}" if spec else ", no wiring file") + "): "
+            + ("no problems found." if not notes else f"{len(notes)} problem{'s' if len(notes) > 1 else ''}"))
+    return "\n".join([head, *[f"- {n}" for n in notes], "PINS:", *(table or ["(no pins used)"])])
+
+
+@tool
+def simulate(sketch_path: str = "", code: str = "", diagram: str = "", expect: list[str] = [],
+             fail_on: list[str] = [], seconds: float = 10, fqbn: str = "") -> str:
+    """Run the sketch in a Wokwi simulation before uploading (needs wokwi-cli + WOKWI_CLI_TOKEN;
+    without them only the offline diagram check runs). diagram: diagram.json (default: sketch
+    folder). expect/fail_on: Serial text -> PASS/FAIL, like test_on_board."""
+    import wokwi
+    sk = Sketch(sketch_path, code)
+    try:
+        dpath = Path(diagram).expanduser() if diagram else sk.src_dir / "diagram.json"
+        if dpath.is_dir():
+            dpath = dpath / "diagram.json"
+        if not dpath.exists():
+            return (f"NO DIAGRAM: {dpath} not found. Make one at https://wokwi.com (or ask me to write "
+                    f"diagram.json), then run simulate again.")
+        dia = wokwi.load(dpath)
+        sim_fqbn = fqbn or wokwi.fqbn_for(dia)
+        src = sk.ino.read_text(encoding="utf-8", errors="replace")
+        out = []
+        real = _sketch_yaml(sk.src_dir).get("default_fqbn", "")
+        if real and real != sim_fqbn and not wokwi.can_simulate(real):
+            out.append(f"Your board ({real}) has no Wokwi model; simulating on the diagram's "
+                       f"{wokwi.board_part(dia)[1] or 'board'} ({sim_fqbn}) as a stand-in.")
+        if not sim_fqbn:
+            return f"NO BOARD in {dpath.name}: add a wokwi-arduino-uno, -mega or -nano part."
+        spec = wokwi.to_spec(dia)
+        notes = pins.check_wiring_conflicts(spec, sim_fqbn) + pins.check_wiring(src, sim_fqbn, spec)
+        out.append(f"DIAGRAM CHECK ({dpath.name}, {len(spec['parts'])} parts): "
+                   + ("matches the sketch." if not notes else "\n" + "\n".join(f"- {n}" for n in notes)))
+        cli = wokwi.find_cli()
+        if not cli or not wokwi.has_token():
+            missing = "wokwi-cli is not installed" if not cli else "WOKWI_CLI_TOKEN is not set"
+            return "\n".join([f"RESULT: NOT SIMULATED ({missing}). Only the offline diagram check ran.", *out,
+                              wokwi.INSTALL_HINT])
+        ok, rep = _compile(sk, sim_fqbn)
+        if not ok:
+            return "RESULT: FAIL at compile (for the simulator board)\n" + "\n".join(out) + "\n" + rep
+        hexf, elf = wokwi.find_hex(sk.build)
+        if not hexf:
+            return "RESULT: FAIL: compiled, but no .hex/.bin firmware was found in the build folder."
+        sim = wokwi.prepare(WORK / "sim" / sk.ino.stem, dpath, hexf, elf)
+        cmd = wokwi.command(cli, sim, min(max(seconds, 1), 300), expect[0] if len(expect) == 1 else "",
+                            fail_on[0] if len(fail_on) == 1 else "")
+        t0 = time.time()
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=min(max(seconds, 1), 300) + 120,
+                               encoding="utf-8", errors="replace", cwd=str(sim))
+            code_, text = p.returncode, (p.stdout or "") + (p.stderr or "")
+        except subprocess.TimeoutExpired:
+            code_, text = -1, "wokwi-cli did not finish"
+        _step(f"wokwi-cli -> exit {code_} {time.time() - t0:.1f}s")
+        log_f = sim / "serial.log"
+        serial_text = log_f.read_text(encoding="utf-8", errors="replace") if log_f.exists() else ""
+        v = wokwi.verdict(code_, text, serial_text, list(expect), list(fail_on))
+        return "\n".join([f"RESULT: {v} (simulated {sim_fqbn})", rep.splitlines()[0], *out, "SERIAL:",
+                          _dedupe(serial_text) or "(nothing)"]
+                         + ([text[-600:]] if v.startswith("FAIL") and not serial_text else []))
+    finally:
+        sk.cleanup()
+
+
+def _lib_search(query: str) -> list[dict]:
+    import libfinder as lf
+    _, out = _exec(["lib", "search", query, "--format", "json"], 120)
+    try:
+        return lf.parse_search(out)
+    except Exception:
+        return []
+
+
+def find_libraries(sketch_path: str, install_missing: bool = False) -> str:
+    import libfinder as lf
+    sk = Sketch(sketch_path)
+    try:
+        src = "\n".join(f.read_text(encoding="utf-8", errors="replace")
+                        for f in sk.src_dir.iterdir() if f.suffix in (".ino", ".h", ".cpp"))
+    finally:
+        sk.cleanup()
+    _, out = _exec(["lib", "list", "--format", "json"], 60)
+    installed = lf.parse_installed(out)
+    own = {f.stem for f in sk.src_dir.iterdir() if f.suffix in (".h", ".hpp")}
+    have, missing, unsure = [], [], []
+    for h in lf.headers(src):
+        if h in own:
+            continue
+        name = lf.installed_for(h, installed)
+        if name:
+            have.append(f"{h}.h -> {name} {installed[name]['version']}")
+            continue
+        best = lf.best_match(h, _lib_search(h))
+        (missing.append((h, best)) if best else unsure.append(h))
+    lines = [f"LIBRARIES for {sk.ino.name}: {len(have)} installed, {len(missing)} to install"
+             + (f", {len(unsure)} unknown" if unsure else "")]
+    lines += [f"  ok   {x}" for x in have]
+    for h, b in missing:
+        if install_missing:
+            lines.append(f"  NEW  {h}.h -> " + install_library(f"{b['name']}@{b['version']}"))
+        else:
+            lines.append(f"  MISSING {h}.h -> {b['name']} {b['version']}  (install name='{b['name']}')")
+    for h in unsure:
+        lines.append(f"  ??   {h}.h: not in Library Manager under that name (bundled with the board core, "
+                     f"or a zip library). Ask the user where it comes from.")
+    if have or (install_missing and missing):
+        lines.append("Pin these versions with library lock=<sketch>.")
+    return "\n".join(lines)
+
+
+@tool
+def size(sketch_path: str = "", code: str = "", fqbn: str = "", warn_flash: int = 90, warn_ram: int = 75) -> str:
+    """Flash + RAM report per sketch (a folder of sketches: each one), with the biggest functions and
+    variables and a warning near the limit. No board needed."""
+    import sizereport as sr
+    targets = [None]
+    if sketch_path and not code:
+        p = Path(sketch_path).expanduser()
+        if p.is_dir():
+            targets = sr.sketches_in(p) or [p]
+    _, ddir = _exec(["config", "get", "directories.data"], 30)
+    dirs = sr.data_dirs(ddir if ddir and "\n" not in ddir.strip() and not ddir.lower().startswith("error") else "")
+    out = []
+    for t in targets:
+        sk = Sketch(str(t) if t else sketch_path, code)
+        try:
+            _, board = _resolve("", fqbn, sk.src_dir, need_port=False)  # sketch.yaml sits next to the .ino
+            label = sk.ino.name if sk.src_dir.name == sk.ino.stem else f"{sk.src_dir.name}/{sk.ino.name}"
+            sk.build.mkdir(parents=True, exist_ok=True)
+            c, text = _exec(["compile", "--fqbn", board, "--build-path", str(sk.build), str(sk.dir)], 900)
+            if c != 0:
+                errs, _, _ = _parse_compile(text, sk)
+                tail = [l for l in text.splitlines() if l.strip() and not l.startswith(("Error initializing", "Downloading index"))]
+                out.append(f"{label} ({board}): COMPILE FAILED, no size. "
+                           + (_fmt(errs[:2], "ERROR") if errs else "\n".join(tail[-3:])))
+                continue
+            u = sr.parse_usage(text)
+            out += sr.lines(label, board, u, warn_flash, warn_ram)
+            elf = next(iter(sorted(sk.build.glob("*.elf"))), None)
+            if elf:
+                out += sr.top_symbols(sr.find_nm(board, dirs), elf)
+        finally:
+            sk.cleanup()
+    return "SIZE REPORT\n" + "\n".join(out)
+
+
+@tool
+def selftest(port: str = "", fqbn: str = "", upload: bool = False, fix: bool = False) -> str:
+    """Board self-test: arduino-cli works, board detected, its core installed, it answers over Serial.
+    upload=True loads a ping sketch to prove two-way Serial (replaces the sketch on the board).
+    fix=True installs a missing core."""
+    rows = []
+
+    def row(state, what, detail=""):
+        rows.append(f"{state:<5} {what}" + (f": {detail}" if detail else ""))
+
+    try:
+        cli = _find_cli()
+        _, ver = _exec(["version"], 30)
+        row("PASS", "arduino-cli", (re.search(r"Version:\s*(\S+)", ver) or re.search(r"(\d+\.\d+\.\d+)", ver) or [None, ver[:40]])[1])
+    except RuntimeError as e:
+        row("FAIL", "arduino-cli", str(e))
+        return "SELFTEST: FAIL\n" + "\n".join(rows)
+    _DETECT["t"] = 0  # fresh look
+    found = _detect_boards()
+    if port:
+        found = [b for b in found if b[0] == port] or ([(port, fqbn, "")] if fqbn else [])
+    if not found:
+        try:
+            from serial.tools import list_ports
+            other = [f"{p.device} ({p.description})" for p in list_ports.comports()]
+        except Exception:
+            other = []
+        row("FAIL", "board detected", "no Arduino found"
+            + (f"; unrecognised ports: {', '.join(other)} (clone board? give fqbn=)" if other else
+               ". Plug it in with a data USB cable, or double-tap reset."))
+        return "SELFTEST: FAIL\n" + "\n".join(rows)
+    if len(found) > 1 and not port:
+        row("WARN", "board detected", "several: " + "; ".join(f"{n} on {p}" for p, f, n in found) + ". Testing the first.")
+    port, board, bname = found[0][0], fqbn or found[0][1], found[0][2]
+    row("PASS", "board detected", f"{bname or board} on {port}")
+    core = ":".join(board.split(":")[:2])
+    _, cores = _exec(["core", "list"], 60)
+    m = re.search(rf"^{re.escape(core)}\s+(\S+)", cores, re.M)
+    if m:
+        row("PASS", "core installed", f"{core} {m.group(1)}")
+    elif fix:
+        r = install_core(core)
+        row("PASS" if "installed" in r and "FAILED" not in r else "FAIL", "core installed", r.splitlines()[0])
+    else:
+        row("FAIL", "core installed", f"{core} missing. Run selftest fix=True or install name='{core}'.")
+    note = _release_port(port)
+    if upload:
+        res = _test_on_board(port=port, sketch_path=str(Path(__file__).resolve().parent / "examples" / "serial_selftest"),
+                             fqbn=board, expect=["READY", "pong"], send=["ping"], seconds=8, show_in_ide=False)
+        first = res.splitlines()[0]
+        row("PASS" if "PASS" in first else "FAIL", "answers over Serial",
+            "uploaded ping sketch, got READY + pong" if "PASS" in first else res[:400])
+    else:
+        try:
+            with _open_serial(port, 115200, retries=2) as s:
+                text = _read_until(s, 3, [], [])
+            row("PASS", "serial port opens", f"{port}; board printed {len(text.strip())} chars"
+                + (f", e.g. {text.strip().splitlines()[-1][:60]!r}" if text.strip() else
+                   " (silent; selftest upload=True proves it answers)"))
+        except Exception as e:
+            row("FAIL", "serial port opens", _port_hint(str(e), port))
+    verdict = "FAIL" if any(r.startswith("FAIL") for r in rows) else "PASS"
+    return f"SELFTEST: {verdict}" + (f" {note}" if note else "") + "\n" + "\n".join(rows)
+
+
+_CAL = {"port": "", "fqbn": ""}
+
+
+def _cal_ask(s):
+    def ask(cmd: str) -> str:
+        s.reset_input_buffer()
+        s.write((cmd + "\n").encode())
+        s.flush()
+        want = "R " if cmd == "R" else ("CAL READY" if cmd == "?" else "OK ")
+        end, buf = time.time() + (0.6 if cmd != "R" else 0.4), ""
+        while time.time() < end:
+            buf += s.read(256).decode("utf-8", errors="replace")
+            hit = [l for l in buf.splitlines() if l.startswith(want)]
+            if hit and buf.endswith("\n"):
+                return hit[-1]
+        return ""
+    return ask
+
+
+@tool
+def calibrate(action: str = "sweep", kind: str = "servo", pin: int = 9, driver: str = "pin", channel: int = 1,
+              sense_pin: str = "", angle: int = -1, lo: int = 0, hi: int = 180, step: int = 5,
+              min: int = -1, max: int = -1, sketch_path: str = "", name: str = "", port: str = "",
+              upload: bool = True) -> str:
+    """Find a servo's safe min/max angle (or a motor's start duty) and write them into the sketch.
+    sweep: upload a calibrator, step lo..hi; with sense_pin (current sensor, e.g. 'A0') or a carrier
+    encoder it finds the limit itself, else ask the user where it buzzed. move: go to angle.
+    save: write NAME_MIN/NAME_MAX (min, max) into sketch_path. driver: pin | carrier (channel 1-4)."""
+    import calibrate as cal
+    a = action.lower().strip()
+    if a == "save":
+        if not sketch_path or min < 0 or max < 0:
+            return "Give sketch_path, min and max."
+        if min >= max:
+            return f"min ({min}) must be below max ({max})."
+        ino = Sketch(sketch_path).ino
+        res = cal.write_limits(ino, name or ("SERVO" if kind == "servo" else "MOTOR"), min, max)
+        _step(f"wrote {res} into {ino.name}")
+        use = "constrain(angle, {0}_MIN, {0}_MAX)" if kind == "servo" else "a duty between {0}_MIN and {0}_MAX"
+        return f"SAVED in {ino.name}: {res}. Use " + use.format(res.split('_MIN')[0]) + " where it moves."
+    if a not in ("sweep", "move"):
+        return "action must be sweep, move or save."
+    try:
+        port, board = _resolve(port, "", None, need_port=True)
+    except NeedInput as e:
+        return str(e)
+    head = []
+    note = _release_port(port)
+    if note:
+        head.append(note)
+    if upload and (_CAL["port"] != port or a == "sweep"):
+        src = cal.calibrator_sketch(kind, driver, pin, sense_pin, channel)
+        res = _test_on_board(port=port, code=src, sketch_path=str(SCRATCH / "calibrator" / "calibrator.ino"),
+                             fqbn=board, expect=["CAL READY"], send=["?"], seconds=6, show_in_ide=False)
+        if "PASS" not in res.splitlines()[0]:
+            return "CALIBRATOR did not start:\n" + res
+        _CAL.update(port=port, fqbn=board)
+        head.append("Calibrator sketch uploaded (re-upload your own sketch when done).")
+    try:
+        s = _open_serial(port, 115200, retries=6)
+    except Exception as e:
+        return _port_hint(str(e), port)
+    with s:
+        time.sleep(1.5)
+        ask = _cal_ask(s)
+        if not ask("?"):
+            return "\n".join(head + ["The board did not answer CAL READY. Run calibrate with upload=True."])
+        if a == "move":
+            if angle < 0:
+                return "Give angle (servo degrees, or motor duty)."
+            r = ask(f"{'S' if kind == 'servo' else 'D'}{angle}")
+            return "\n".join(head + [f"MOVED to {angle}: {r or 'no reply'}. Ask the user if it moved freely, buzzed or hit the end."])
+        if kind == "servo":
+            res = cal.sweep_servo(ask, lo, hi, step)
+            path = " ".join(f"{x}" + (f"({v:g})" if v is not None and res["feedback"] else "") for x, v in res["log"])
+            if res["feedback"]:
+                return "\n".join(head + [f"FOUND servo limits: min {res['min']}, max {res['max']} (rest reading {res['base']:g}, "
+                                         f"stall = +{res['rise']:g}). Swept: {path}",
+                                         f"NEXT: calibrate action=save min={res['min']} max={res['max']} sketch_path=..."])
+            return "\n".join(head + [f"SWEPT {lo}..{hi} in {step} deg steps (no sense_pin, so no feedback): {path}",
+                                     "NEED INPUT: ask the user at which angles the servo stopped moving, buzzed or hit the end. "
+                                     "Check a guess with action=move angle=..., then action=save min=.. max=.."])
+        res = cal.sweep_motor(ask, top=100 if driver == "carrier" else 255, step=step)
+        if res["feedback"]:
+            return "\n".join(head + [f"FOUND motor start duty: {res['min']} (encoder moved). Max: {res['max']}.",
+                                     f"NEXT: calibrate kind=motor action=save min={res['min']} max={res['max']} sketch_path=..."])
+        return "\n".join(head + ["RAMPED duty " + " ".join(str(d) for d, _ in res["log"]) + " (no encoder feedback).",
+                                 "NEED INPUT: ask the user at which duty the motor started turning; save that as min."])
 
 
 def _strip_titles(o):

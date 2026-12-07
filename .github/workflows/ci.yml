@@ -35,7 +35,9 @@ jobs:
       - uses: arduino/compile-sketches@v1
         with:
           fqbn: arduino:avr:mega
-          sketch-paths: examples/serial_selftest
+          sketch-paths: |
+            - examples/serial_selftest
+            - examples/ros2_bridge
 
   plugin:
     name: Plugin package

@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.11.0
+- **Not tested on a real board yet:** `simulate` with a real Wokwi run, `selftest upload=True`,
+  `calibrate` sweeps on a real servo or motor (and the Motor Carrier calibrator), and `plot` on a
+  real port. They pass the unit tests against a simulated board; please report what you find.
+- New tool `plot`: a live Serial plotter in the browser (updates while the sketch runs, pause,
+  hide a line, time window). `stop` saves a CSV and a plot page with min/max/mean per value.
+  Upload, `serial` and `log` stop it for you, so the port is never left busy.
+- New tool `pin_check`: pins used twice in the sketch or wired to two parts, PWM on non-PWM pins,
+  interrupt / Serial / I2C clashes, sketch vs wiring, and a pin table. Reads `wiring.json` or a
+  Wokwi `diagram.json`. Also understands `Stepper` constructor pins now.
+- New tool `simulate`: runs the sketch in Wokwi (wokwi-cli + `WOKWI_CLI_TOKEN`) as a test step
+  before uploading, with `expect` / `fail_on` like `test_on_board`. Without wokwi-cli it says so
+  and still checks `diagram.json` against the sketch.
+- `library`: `find=<sketch>` lists the libraries a sketch needs, which are installed and which
+  are missing (`install=True` installs them); `search` shows versions and headers; `lock` also
+  writes a `pinned` build profile with exact versions into `sketch.yaml`.
+- New tool `calibrate`: uploads a small calibrator, sweeps a servo (or ramps a motor) and finds
+  the safe min/max angle (or start duty) from a current-sense pin or carrier encoder; without
+  feedback it asks you where it buzzed. `save` writes `NAME_MIN` / `NAME_MAX` into the sketch.
+- New tool `size`: flash and RAM per sketch (or for every sketch in a folder) with the biggest
+  functions and variables, and a warning near the limit.
+- New tool `selftest`: arduino-cli works, board detected, its core installed, and it answers
+  over Serial (`upload=True` proves two-way Serial with a ping sketch).
+
+## 0.10.0
+- New tool `explain`: a code index (functions, classes, pin setup, globals with file:line),
+  written to `CODE_INDEX.md` and as a comment block at the top of the sketch, and a
+  per-function explainer (code, calls, called by, callbacks, pins and globals used).
+- New tool `snippets`: save code under a name with tags, find it, put it into a sketch
+  (above `setup()`, or as its own `.h` file). Plain files in `Documents/arduino-mcp-sketches/snippets`.
+- New tool `ros2`: a serial ROS 2 bridge for any board (Mega, Uno, Nano 33 IoT), no micro-ROS.
+  `setup` adds `RosBridge.h` and the bridge node; `check` lists every part in the wiring spec
+  and says which are answering, silent, erroring, missing from the sketch, or only checkable by eye.
+- New tool `project`: `new` makes a project folder (sketch, sketch.yaml, wiring.json,
+  libraries.lock, README); `check` finds pin conflicts, PWM/interrupt pin mistakes, power and
+  shared-ground problems, and pins that differ between the sketch and the wiring.
+- New tool `log`: Serial to CSV plus a plot page, with min/max/mean per column.
+- `check_sketch` now also runs the pin checks, compares with `wiring.json` when the sketch has
+  one, and warns when flash or RAM is nearly full.
+- `library lock=<sketch>` pins library versions in `libraries.lock`; `install` takes
+  `Name@version` or a lock file.
+
 ## 0.9.5
 - GitHub Actions: tests on Windows, macOS and Linux, example sketch compiles,
   plugin build, and automatic Releases with `arduino.plugin` attached.

@@ -1,0 +1,16 @@
+{
+ "title": "ROS 2 bridge example",
+ "board": "mega",
+ "parts": [
+  {"id": "us", "type": "generic", "terms": ["VCC", "TRIG", "ECHO", "GND"], "label": "HC-SR04", "kind": "sensor"},
+  {"id": "servo", "type": "servo", "label": "SG90"},
+  {"id": "pc", "type": "laptop"}
+ ],
+ "steps": [
+  {"title": "Distance sensor", "place": ["us"], "notes": ["VCC to 5V, GND to GND", "TRIG to Mega 7, ECHO to Mega 6"],
+   "wires": [["us.VCC", "pin:5V", "red"], ["us.GND", "pin:GND", "black"], ["us.TRIG", "pin:7", "yellow"], ["us.ECHO", "pin:6", "green"]]},
+  {"title": "Servo", "place": ["servo"], "notes": ["Brown to GND, red to 5V, orange to Mega 3"],
+   "wires": [["servo.GND", "-bot:20", "brown"], ["servo.V+", "+bot:21", "red"], ["servo.SIG", "pin:3", "orange"], ["pin:GND", "-bot:2", "black"], ["pin:5V", "+bot:3", "red"]]},
+  {"title": "USB to the laptop", "place": ["pc"], "notes": ["USB cable from the Mega to the laptop"], "wires": [["usb", "pc.USB", "grey"]]}
+ ]
+}
