@@ -38,6 +38,8 @@ jobs:
           sketch-paths: |
             - examples/serial_selftest
             - examples/ros2_bridge
+          libraries: |
+            - name: Servo
 
   plugin:
     name: Plugin package
