@@ -41,7 +41,7 @@ def _ensure_packages():
     print("arduino-mcp: installing Python packages (first run only)...", file=sys.stderr)
     for extra in ([], ["--user"]):
         r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", *extra, "-r", str(req)],
-                           stdout=sys.stderr, stderr=sys.stderr)
+                           stdin=subprocess.DEVNULL, stdout=sys.stderr, stderr=sys.stderr)
         if r.returncode == 0:
             import importlib, site
             importlib.invalidate_caches()
@@ -156,7 +156,7 @@ def _exec(args: list[str], timeout: int = 600) -> tuple[int, str]:
     cmd = [_find_cli(), *args]
     t0 = time.time()
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL,
                            encoding="utf-8", errors="replace")
     except subprocess.TimeoutExpired:
         _step(f"RAN arduino-cli {' '.join(args)}  -> TIMED OUT after {timeout}s")
@@ -553,9 +553,9 @@ def _open_in_ide(ino: Path, force: bool = False, fqbn: str = "") -> str:
         if sys.platform.startswith("win"):
             os.startfile(str(ino))  # opens with the app .ino files are linked to (Arduino IDE)
         elif sys.platform == "darwin":
-            subprocess.Popen(["open", "-a", "Arduino IDE", str(ino)])
+            subprocess.Popen(["open", "-a", "Arduino IDE", str(ino)], stdin=subprocess.DEVNULL)
         else:
-            subprocess.Popen(["xdg-open", str(ino)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.Popen(["xdg-open", str(ino)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception as e:
         _OPENED.add(str(ino))  # don't retry on every call
         _step(f"FAILED to open in Arduino IDE: {e}")
@@ -2071,7 +2071,7 @@ def simulate(sketch_path: str = "", code: str = "", diagram: str = "", expect: l
                             fail_on[0] if len(fail_on) == 1 else "")
         t0 = time.time()
         try:
-            p = subprocess.run(cmd, capture_output=True, text=True, timeout=min(max(seconds, 1), 300) + 120,
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=min(max(seconds, 1), 300) + 120, stdin=subprocess.DEVNULL,
                                encoding="utf-8", errors="replace", cwd=str(sim))
             code_, text = p.returncode, (p.stdout or "") + (p.stderr or "")
         except subprocess.TimeoutExpired:

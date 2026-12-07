@@ -96,7 +96,7 @@ def find_ros2() -> list[str] | None:
     if sys.platform == "win32" and shutil.which("wsl"):
         try:
             r = subprocess.run(["wsl", "-e", "bash", "-lc", f"test -f /opt/ros/{DISTRO}/setup.bash && echo yes"],
-                               capture_output=True, text=True, timeout=20)
+                               capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
             if "yes" in r.stdout:
                 return ["wsl", "-e", "bash", "-lc"]
         except Exception:
@@ -113,7 +113,7 @@ def ros2(args: list[str], timeout: float = 10) -> tuple[int, str]:
     else:
         cmd = base + args
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
         return r.returncode, (r.stdout or "") + (r.stderr or "")
     except subprocess.TimeoutExpired:
         return -1, f"timed out after {timeout}s"

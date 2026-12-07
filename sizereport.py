@@ -94,7 +94,7 @@ def top_symbols(nm: str, elf: Path, n: int = 6) -> list[str]:
     if not nm or not elf.exists():
         return []
     try:
-        p = subprocess.run([nm, "-C", "-S", "--size-sort", str(elf)], capture_output=True, text=True, timeout=60)
+        p = subprocess.run([nm, "-C", "-S", "--size-sort", str(elf)], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
     except Exception:
         return []
     flash, ram = parse_nm(p.stdout)
