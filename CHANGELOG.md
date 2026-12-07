@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.1
+- Fix: on Windows, tools that run arduino-cli (`library find`, `size`, ...) could hang forever,
+  because the child process inherited the MCP server's input pipe. They now get no stdin.
+- CI: compile the `ros2_bridge` example (with the Servo library) and stop a stuck test after 2 minutes.
+
 ## 0.11.0
 - **Not tested on a real board yet:** `simulate` with a real Wokwi run, `selftest upload=True`,
   `calibrate` sweeps on a real servo or motor (and the Motor Carrier calibrator), and `plot` on a
