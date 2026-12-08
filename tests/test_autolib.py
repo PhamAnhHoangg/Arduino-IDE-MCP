@@ -93,9 +93,34 @@ def test_live_window_opens_once_on_windows(monkeypatch):
     import arduino_mcp as m
     started = []
     monkeypatch.setattr(m, "sys", types.SimpleNamespace(platform="win32"))
-    monkeypatch.setattr(m.subprocess, "Popen", lambda cmd, **kw: started.append(cmd))
+    monkeypatch.setattr(m.subprocess, "Popen", lambda cmd, **kw: started.append((cmd, kw)))
     monkeypatch.setitem(m._LIVE, "started", False)
-    monkeypatch.delenv("ARDUINO_MCP_LIVE_WINDOW", raising=False)
+    monkeypatch.setenv("ARDUINO_MCP_LIVE_WINDOW", "1")
     m._live_window()
     m._live_window()
-    assert len(started) == 1 and "Get-Content" in started[0][-1] and "-Wait" in started[0][-1]
+    assert len(started) == 1
+    cmd, kw = started[0]
+    assert "Get-Content" in cmd[-1] and "-Wait" in cmd[-1] and "Select-Object -Skip" in cmd[-1]
+    # any std handle argument would hand the window the MCP server's own pipes (blank window,
+    # stray lines in the MCP channel): there must be none
+    assert not {"stdin", "stdout", "stderr"} & set(kw)
+
+
+def test_library_shown_in_ide_library_manager(monkeypatch):
+    import types
+    import arduino_mcp as m
+    keys, clip = [], {"v": "mine"}
+    monkeypatch.setattr(m, "sys", types.SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(m, "_find_ide", lambda hint="", wait=0: (1, "weather | Arduino IDE 2.3.11"))
+    monkeypatch.setattr(m, "_focus", lambda h: True)
+    monkeypatch.setattr(m, "_chord", lambda *vk: keys.append(vk))
+    monkeypatch.setattr(m, "_get_clipboard", lambda: clip["v"])
+    monkeypatch.setattr(m, "_set_clipboard", lambda t: clip.__setitem__("v", t) or True)
+    monkeypatch.setattr(m.time, "sleep", lambda s: None)
+    m._IDE_VIEW["hint"] = ""
+    m._ide_library("NewPing")
+    assert keys == []                                   # no IDE view: nothing pressed
+    m._IDE_VIEW["hint"] = "weather"
+    m._ide_library("NewPing")
+    m._IDE_VIEW["hint"] = ""
+    assert keys[0] == (0x11, 0x10, ord("I")) and (0x11, ord("V")) in keys and clip["v"] == "mine"

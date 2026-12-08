@@ -126,20 +126,23 @@ _LIVE = {"started": False}
 
 
 def _live_window():
-    """Windows: once per session, open a small console window that shows every step live
-    (the same lines as arduino-mcp.log), so the user sees library installs and compiles as
-    they happen. ARDUINO_MCP_LIVE_WINDOW=0 turns it off."""
-    if _LIVE["started"] or not sys.platform.startswith("win") or os.environ.get("ARDUINO_MCP_LIVE_WINDOW", "1") == "0":
+    """Windows, opt-in (ARDUINO_MCP_LIVE_WINDOW=1): a console window that shows every step live
+    (the same lines as arduino-mcp.log). Off by default: the Arduino IDE itself is the view."""
+    if _LIVE["started"] or not sys.platform.startswith("win") or os.environ.get("ARDUINO_MCP_LIVE_WINDOW", "0") != "1":
         return
     _LIVE["started"] = True
     try:
         LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
         LOG_FILE.touch()
+        with open(LOG_FILE, encoding="utf-8", errors="replace") as f:
+            skip = sum(1 for _ in f)   # show only what happens from now on, the first call included
         ps = ("$Host.UI.RawUI.WindowTitle = 'Arduino MCP - what Claude is doing'; "
               "Write-Host 'Live log of the Arduino MCP. You can close this window any time.' -ForegroundColor Cyan; "
-              f"Get-Content -LiteralPath '{LOG_FILE}' -Tail 0 -Wait")
+              f"Get-Content -LiteralPath '{LOG_FILE}' -Wait | Select-Object -Skip {skip}")
+        # No stdin/stdout/stderr arguments: giving any of them makes Windows hand the child the MCP
+        # server's own pipes, so the window stays blank and its text corrupts the MCP connection.
         subprocess.Popen(["powershell", "-NoProfile", "-NoExit", "-Command", ps],
-                         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10), stdin=subprocess.DEVNULL)
+                         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10))
     except Exception:
         pass
 
@@ -453,8 +456,10 @@ def _compile(sk: "Sketch", fqbn: str, _auto: int = 6, _got: tuple = ()) -> tuple
             if not m or m["name"] in _installed_libs():
                 continue
             _step(f"{h}.h missing, installing library {m['name']}")
+            _ide_library(m["name"])        # show it in the IDE's Library Manager first
             if _exec(["lib", "install", m["name"]], 600)[0] != 0:
                 continue
+            _ide_library(m["name"])        # search again: the IDE now shows it INSTALLED
             _, listed = _exec(["lib", "list", "--format", "json"], 60)
             if lf.installed_for(h, lf.parse_installed(listed)):   # it really brings <h.h>
                 got.append(f"{m['name']} (for {h}.h)")
@@ -595,6 +600,32 @@ def _attach(sketch_dir: Path, fqbn: str = "", port: str = "") -> None:
         args += ["-p", port]
     if args:
         _exec(["board", "attach", *args, str(sketch_dir)], 60)
+
+
+_IDE_VIEW = {"hint": ""}   # set while check_sketch has the sketch open in the IDE (Windows)
+
+
+def _ide_library(name: str):
+    """Windows: open the Arduino IDE's Library Manager (Ctrl+Shift+I) and search for `name`,
+    so the user sees the library the MCP is installing. Does nothing without an IDE window."""
+    if not _IDE_VIEW["hint"] or not sys.platform.startswith("win"):
+        return
+    try:
+        w = _find_ide(_IDE_VIEW["hint"])
+        if not w or not _focus(w[0]):
+            return
+        _chord(0x11, 0x10, ord("I"))          # Ctrl+Shift+I: Library Manager
+        time.sleep(1.5)
+        old = _get_clipboard()
+        if _set_clipboard(name):
+            _chord(0x11, ord("A"))
+            _chord(0x11, ord("V"))
+            time.sleep(2.0)
+            if old is not None:
+                _set_clipboard(old)
+        _step(f"showed '{name}' in the Arduino IDE Library Manager")
+    except Exception as e:
+        _step(f"could not show the library in Arduino IDE: {e}")
 
 
 IDE_OPEN_WAIT = float(os.environ.get("ARDUINO_MCP_IDE_WAIT", "30"))
@@ -893,7 +924,13 @@ def _check_sketch(sketch_path: str = "", code: str = "", fqbn: str = "",
     try:
         _, fqbn = _resolve("", fqbn, sk.dir if not sk.tmp else None, need_port=False)
         ide = _open_in_ide(sk.ino, fqbn=fqbn) if show_in_ide else ""
-        ok, report = _compile(sk, fqbn)
+        _IDE_VIEW["hint"] = sk.ino.stem if (show_in_ide and ide and "DID NOT OPEN" not in ide
+                                            and "Could not" not in ide and "Not opened" not in ide) or \
+            (show_in_ide and str(sk.ino) in _OPENED) else ""
+        try:
+            ok, report = _compile(sk, fqbn)
+        finally:
+            _IDE_VIEW["hint"] = ""
         if (ok and show_in_ide and "INSTALLED MISSING LIBRARIES" in report and sys.platform.startswith("win")
                 and os.environ.get("ARDUINO_MCP_IDE_VERIFY", "1") != "0"):
             # show it in the IDE too: Verify there now finds the new libraries and compiles in view

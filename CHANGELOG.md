@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.6
+- Missing libraries are shown in the Arduino IDE itself: its Library Manager opens and searches
+  for each library while it is installed, then Verify is pressed in the IDE.
+- The live console window from 0.12.5 is off by default (`ARDUINO_MCP_LIVE_WINDOW=1` turns it on)
+  and fixed: it no longer opened blank or wrote into the MCP connection.
+
 ## 0.12.5
 - Transparency: on Windows the first tool call opens a live "Arduino MCP - what Claude is doing"
   window that shows every step (compile, library install, upload) as it happens.
