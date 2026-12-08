@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.12
+- Nothing takes your keyboard or window focus any more, so you can keep working in other windows
+  while Claude works in the Arduino IDE:
+  - `ide type` writes the code into the sketch file word by word and the IDE shows it as it grows
+    (no select-all, no pasting, no clipboard). `how="keys"` is the old way.
+  - The Sketch menu clicks don't bring the IDE to the front, and the menu is closed without the
+    Escape key.
+  - An IDE window that is already open is left where it is.
+  - No Ctrl+R / Ctrl+U fallback unless `ARDUINO_MCP_IDE_KEYS=1`.
+
 ## 0.12.11
 - The IDE's Verify is clicked as soon as the missing libraries are installed, before Claude's own
   check compile, so the click comes after about 10 s instead of about 20 s (tested on a real PC).

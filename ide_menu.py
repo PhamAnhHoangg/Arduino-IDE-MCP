@@ -8,8 +8,8 @@ inside the server and nothing here can write into the MCP connection.
 
 Each output line is one step. The last line is "RESULT clicked|found|stopped: ...".
 Exit codes: 0 clicked or found, 1 stopped (nothing clicked), 3 comtypes is missing.
-No typing: the only key it can press is Escape, to close a menu it opened, and only while
-the IDE is in front. Menu names are English; in another language it stops without clicking.
+No keys, no mouse, no window focus: the menu is opened and clicked through UI Automation, so
+the user's own window keeps the keyboard. Menu names are English; in another language it stops without clicking.
 """
 import re
 import sys
@@ -116,20 +116,21 @@ def main(argv) -> int:
         t.join(1.5)
         return result.get("error", "")
 
-    def front(hwnd):
-        if user32.IsIconic(hwnd):
-            user32.ShowWindow(hwnd, 9)
-        user32.SetForegroundWindow(hwnd)
-        time.sleep(0.4)
-        return user32.GetForegroundWindow() == hwnd
-
     def close_menu(pid):
-        fg, p = user32.GetForegroundWindow(), wintypes.DWORD()
-        user32.GetWindowThreadProcessId(fg, ctypes.byref(p))
-        if p.value == pid:
-            user32.keybd_event(0x1B, 0, 0, 0)
-            user32.keybd_event(0x1B, 0, 2, 0)
-            say("closed the menu (Escape)")
+        """Collapse the menu through UI Automation (no Escape key)."""
+        def work():
+            comtypes.CoInitializeEx(0)
+            try:
+                el = next((e for n, e in menu_items(new_uia(), hwnd) if clean(n) == MENU), None)
+                pat = el.GetCurrentPattern(UIA.UIA_ExpandCollapsePatternId) if el else None
+                if pat:
+                    pat.QueryInterface(UIA.IUIAutomationExpandCollapsePattern).Collapse()
+            except Exception:  # noqa: BLE001
+                pass
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        t.join(1.5)
+        say("closed the menu")
 
     uia = new_uia()
     ide = pick_window(windows(), sketch)
@@ -137,7 +138,8 @@ def main(argv) -> int:
         say(f"RESULT stopped: no Arduino IDE window for '{sketch or 'any sketch'}'")
         return 1
     hwnd, title, pid = ide
-    say(f"brought '{title}' to the front" if front(hwnd) else f"'{title}' did not come to the front")
+    # No SetForegroundWindow and no keys: UI Automation clicks the menu where it is, so the
+    # user's own window keeps the keyboard and the mouse is never moved.
     if MENU not in [clean(n) for n, _ in menu_items(uia, hwnd)]:
         say(f"RESULT stopped: no '{MENU}' menu (IDE not in English?), nothing clicked")
         return 1

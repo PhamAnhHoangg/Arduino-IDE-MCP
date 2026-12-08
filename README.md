@@ -169,18 +169,18 @@ For any other board, tell Claude ("use an Uno") or change the default in
   the port) in `sketch.yaml` with `arduino-cli board attach` for its own tools.
   **Arduino IDE 2.3 does not read that file** (tested), so for the IDE's own
   buttons pick the board once in the IDE's dropdown; it remembers it.
-- **`ide type` (Windows)** brings the sketch's IDE window to the front, clicks
-  once in the editor, clears it and pastes the code word by word (so auto-indent
-  and auto-closing brackets can't mangle it). It sends keys only while that
-  window is in front and stops if you click away, then saves (Ctrl+S) and
-  checks the saved file matches. It borrows the clipboard and puts your text back.
+- **`ide type`** writes the code into the sketch file word by word, and the
+  open Arduino IDE reloads it each time, so you watch the code appear. It never
+  presses keys, uses the clipboard or takes the window focus, so you can keep
+  typing in another window and nothing lands in the code. (`how="keys"` is the
+  old way: paste into the IDE editor, which needs the IDE in front.)
 - **`ide verify` / `ide upload`** open the IDE's **Sketch** menu and click
   **Verify/Compile** or **Upload**, so you see the menu open and the click
   happen (Windows UI Automation through `comtypes`, installed on first use; no
-  typing). When `check_sketch` has just installed missing libraries, it clicks
+  keys, no mouse, and the IDE is not brought to the front). When `check_sketch` has just installed missing libraries, it clicks
   Sketch > Verify/Compile the same way. If the menu can't be used (IDE not in
-  English, `comtypes` missing) it falls back to Ctrl+R / Ctrl+U, only if the IDE
-  is really in front. Library installs themselves run through arduino-cli: the
+  English) it says so and presses nothing (`ARDUINO_MCP_IDE_KEYS=1` brings back
+  the Ctrl+R / Ctrl+U fallback). Library installs themselves run through arduino-cli: the
   IDE's Install button can't be reached safely. The IDE's result can't be read
   either, so Claude confirms with a normal check afterwards.
 - **Why not computer use?** Each screenshot step costs roughly 1,000 to 1,500

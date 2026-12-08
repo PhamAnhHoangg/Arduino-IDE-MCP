@@ -699,11 +699,8 @@ def _open_in_ide(ino: Path, force: bool = False, fqbn: str = "") -> str:
             have = None
         if have:   # already open: don't start a second window (each one costs ~300 MB)
             _OPENED.add(str(ino))
-            try:
-                _focus(have[0])
-            except Exception:
-                pass
-            _step(f"{ino.name} already open in Arduino IDE, brought it to the front")
+            # not brought to the front: the user may be typing in another window
+            _step(f"{ino.name} already open in Arduino IDE (left where it is, focus not taken)")
             return f"Already open in Arduino IDE: {ino}"
     try:
         if win:
@@ -1280,16 +1277,59 @@ def _menu_in_ide(action: str, title_hint: str) -> str:
         _step(f"IDE menu click unclear ({last}); no shortcut pressed")
         return (f"Not sure the IDE menu click happened ({last}). Nothing else was pressed, so it can't "
                 f"run twice. Look at the IDE; confirm with check_sketch / serial.")
-    _step(f"menu click not possible ({last}); using the shortcut Ctrl+{keys.upper()} instead")
-    return _press_in_ide(keys, title_hint)
+    if os.environ.get("ARDUINO_MCP_IDE_KEYS") == "1":   # old way: takes the focus and presses keys
+        _step(f"menu click not possible ({last}); using the shortcut Ctrl+{keys.upper()} instead")
+        return _press_in_ide(keys, title_hint)
+    return (f"Couldn't click the IDE menu ({last}). Nothing was pressed, so your keyboard and other "
+            f"windows weren't touched. The check above is still the real result.")
+
+
+def _write_in_view(sk: "Sketch", code: str, delay: float, by: str) -> str:
+    """Grow the sketch file on disk word by word; the open IDE reloads it each time, so the
+    user watches the code appear. No keys, no clipboard, no window focus: the user can keep
+    typing elsewhere and nothing lands in the code."""
+    text = code.replace("\r\n", "\n")
+    parts = re.findall(r"\s*\S+\s*|\s+", text) if by == "word" else re.findall(r"[^\n]*\n|[^\n]+$", text)
+    parts = [p for p in parts if p] or [text]
+    delay = max(0.15, min(delay, 45 / max(1, len(parts))))   # visible, at most ~45 s in all
+    done = ""
+    for p in parts:
+        done += p
+        sk.ino.write_text(done, encoding="utf-8", newline="\n")
+        time.sleep(delay)
+    sk.ino.write_text(text, encoding="utf-8", newline="\n")
+    _step(f"wrote {len(parts)} pieces into {sk.ino.name} on disk; the IDE showed each one (no keys sent)")
+    ok = _norm(sk.ino.read_text(encoding="utf-8", errors="replace")) == _norm(text)
+    return (f"WRITTEN OK: {text.count(chr(10)) + 1} lines appeared in the IDE piece by piece, file matches. "
+            "Your keyboard, mouse and window focus weren't used." if ok else "WRITE MISMATCH: the file differs; retry.")
 
 
 def type_in_ide(code: str, sketch_path: str = "", lines_per_step: int = 1,
-                delay: float = 0.12, by: str = "word", _retry: bool = True) -> str:
-    """Windows: put `code` into the sketch's open Arduino IDE editor where the
-    user can watch it appear word by word (by="line": line by line), then save
-    (Ctrl+S) and check the saved file matches. Keys go ONLY to that IDE window; it stops if the user
-    clicks away. sketch_path: the sketch (default: the mcp_sketch scratch)."""
+                delay: float = 0.12, by: str = "word", _retry: bool = True, how: str = "file") -> str:
+    """Put `code` into the sketch so the user watches it appear in the open Arduino IDE word by
+    word (by="line": line by line). how="file" (default): grows the file on disk and the IDE
+    reloads it; no keys, no focus, safe while the user works in other windows. how="keys"
+    (Windows, old way): pastes into the IDE editor, needs the IDE in front."""
+    if how != "keys":
+        if not sketch_path:
+            sketch_path = str(SCRATCH / "mcp_sketch" / "mcp_sketch.ino")
+        p = Path(sketch_path)
+        ino = p / (p.name + ".ino") if p.suffix != ".ino" else p
+        ino.parent.mkdir(parents=True, exist_ok=True)
+        if not ino.exists():
+            ino.write_text("", encoding="utf-8")
+        sk = Sketch(str(ino))
+        try:
+            if sys.platform.startswith("win") and not _find_ide(sk.ino.stem):
+                opened = _open_in_ide(sk.ino)
+                if _find_ide(sk.ino.stem):
+                    time.sleep(3)   # let the editor load before the text starts growing
+                else:
+                    _step("IDE window not found: writing the file anyway")
+                    _step(opened)
+            return _write_in_view(sk, code, delay, by)
+        finally:
+            sk.cleanup()
     if not sys.platform.startswith("win"):
         return "type_in_ide only works on Windows. Use check_sketch(code=...) instead."
     if not sketch_path:
@@ -1917,7 +1957,7 @@ def library(name: str = "", filter: str = "", search: str = "", lock: str = "", 
 @tool
 def ide(action: str, code: str = "", sketch_path: str = "") -> str:
     """Arduino IDE window (Windows), for the user to watch. action: open | type (put code
-    in the editor word by word as the user watches, save, verify file) | verify | upload
+    in the sketch word by word as the user watches; no keys or focus used, verify file) | verify | upload
     (click Sketch > Verify/Compile or Upload in the IDE menu; can't read result)."""
     a = action.lower().strip()
     if a == "open":

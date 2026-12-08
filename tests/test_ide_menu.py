@@ -68,7 +68,10 @@ def test_missing_comtypes_is_installed_once(monkeypatch):
 
 def test_falls_back_to_the_shortcut_when_the_menu_cannot_be_used(monkeypatch):
     m, calls, keys = _fake(monkeypatch, [(1, "RESULT stopped: no 'Sketch' menu (IDE not in English?), nothing clicked\n")])
-    assert m._menu_in_ide("verify", "weather") == "Pressed Ctrl+R." and keys == ["r"]
+    assert m._menu_in_ide("verify", "weather").startswith("Couldn't click the IDE menu") and keys == []
+    monkeypatch.setenv("ARDUINO_MCP_IDE_KEYS", "1")       # old way only when asked for
+    m2, calls2, keys2 = _fake(monkeypatch, [(1, "RESULT stopped: no 'Sketch' menu, nothing clicked\n")])
+    assert m2._menu_in_ide("verify", "weather") == "Pressed Ctrl+R." and keys2 == ["r"]
 
 
 def test_no_window_no_keys(monkeypatch):
@@ -109,7 +112,7 @@ def test_type_goes_word_by_word(monkeypatch, tmp_path):
     import os
     os.utime(ino, (1e9, 1e9))
     code = "void setup() {\n  Serial.begin(9600);\n}\n"
-    out = m.type_in_ide(code, sketch_path=str(ino))
+    out = m.type_in_ide(code, sketch_path=str(ino), how="keys")
     assert out.startswith("TYPED OK"), out
     assert "".join(pasted) == code
     assert pasted[:3] == ["void ", "setup() ", "{\n"] and "  Serial.begin(9600);\n" in pasted
@@ -142,3 +145,23 @@ def test_verify_is_clicked_before_our_own_compile(monkeypatch, tmp_path):
     m._compile(m.Sketch(str(ino)), "arduino:avr:mega")
     assert order == ["compile", "install", "click demo", "compile"]
     assert m._IDE_VIEW["clicked"] == "Clicked"
+
+
+def test_type_by_file_never_touches_keys_or_focus(monkeypatch, tmp_path):
+    import arduino_mcp as m
+    d = tmp_path / "demo"
+    d.mkdir()
+    ino = d / "demo.ino"
+    ino.write_text("")
+    seen, keys = [], []
+    monkeypatch.setattr(m, "sys", types.SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(m, "_find_ide", lambda hint="", wait=0: (7, "demo | Arduino IDE 2.3.11"))
+    monkeypatch.setattr(m, "_focus", lambda h: keys.append("focus"))
+    monkeypatch.setattr(m, "_chord", lambda *vk: keys.append(vk))
+    monkeypatch.setattr(m, "_set_clipboard", lambda t: keys.append("clip"))
+    monkeypatch.setattr(m.time, "sleep", lambda s: seen.append(ino.read_text()))
+    code = "void setup() {\n  Serial.begin(9600);\n}\n"
+    out = m.type_in_ide(code, sketch_path=str(ino))
+    assert out.startswith("WRITTEN OK"), out
+    assert keys == [] and ino.read_text() == code
+    assert seen[:3] == ["void ", "void setup() ", "void setup() {\n  "]    # grows word by word
