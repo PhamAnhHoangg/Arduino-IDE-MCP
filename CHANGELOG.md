@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.3
+- When the PC runs out of memory (Windows "paging file is too small"), the tools now say
+  `PC OUT OF MEMORY` and what to close, instead of `COMPILE FAILED`, which looked like a code bug.
+- Opening a sketch in Arduino IDE now says it was sent to the IDE, not that it opened, because
+  the tool can't see whether the IDE window really loaded it.
+
 ## 0.12.2
 - Fix: the automatic library install skipped `DHT.h` on a real PC. The Library Manager entry
   "DHT sensor library" doesn't list its headers, so it never matched. Now a table of common

@@ -152,6 +152,17 @@ def tool(fn):
     return mcp.tool()(wrapper)
 
 
+OOM_TAG = "OUT OF MEMORY:"
+_OOM = re.compile(r"paging file is too small|out of memory|cannot allocate memory|std::bad_alloc|"
+                  r"virtual memory exhausted|WinError 1455|OUT OF MEMORY:", re.I)
+
+
+def _oom_reply(out: str) -> str:
+    return ("PC OUT OF MEMORY: the computer ran out of memory, so arduino-cli could not run. This is not a "
+            "problem in the code. Close big programs (games, VR, Docker), free some disk space on C:, then retry.\n"
+            + out.strip().splitlines()[-1][:300])
+
+
 def _exec(args: list[str], timeout: int = 600) -> tuple[int, str]:
     cmd = [_find_cli(), *args]
     t0 = time.time()
@@ -161,6 +172,9 @@ def _exec(args: list[str], timeout: int = 600) -> tuple[int, str]:
     except subprocess.TimeoutExpired:
         _step(f"RAN arduino-cli {' '.join(args)}  -> TIMED OUT after {timeout}s")
         return -1, f"Timed out after {timeout}s"
+    except (OSError, MemoryError) as e:   # e.g. WinError 1455: the paging file is too small
+        _step(f"arduino-cli {args[0] if args else ''} could not start: {e}")
+        return -2, f"{OOM_TAG} {e}"
     _step(f"arduino-cli {' '.join(a for a in args if not a.startswith('--build-path') and a != '--warnings' and a != 'all')} -> {'ok' if p.returncode == 0 else 'exit ' + str(p.returncode)} {time.time() - t0:.1f}s")
     return p.returncode, ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
 
@@ -390,6 +404,8 @@ def _compile(sk: "Sketch", fqbn: str, _auto: int = 6, _got: tuple = ()) -> tuple
         if _exec(["core", "install", core], 900)[0] == 0:
             code, out = _exec(cmd, 900)
     secs = time.time() - t0
+    if code != 0 and _OOM.search(out):
+        return False, _oom_reply(out)
     errors, warnings, usage = _parse_compile(out, sk)
     ok = code == 0
     mem = " ".join(re.findall(r"\((\d+%)\)", usage))
@@ -586,8 +602,8 @@ def _open_in_ide(ino: Path, force: bool = False, fqbn: str = "") -> str:
         _step(f"FAILED to open in Arduino IDE: {e}")
         return f"Could not open Arduino IDE automatically ({e}). Open this file yourself: {ino}"
     _OPENED.add(str(ino))
-    _step(f"opened {ino} in Arduino IDE")
-    return f"Opened in Arduino IDE: {ino}"
+    _step(f"asked Windows/the OS to open {ino} in Arduino IDE")
+    return f"Sent to Arduino IDE (it can take a few seconds to show): {ino}"
 
 
 # ================================================================ tools

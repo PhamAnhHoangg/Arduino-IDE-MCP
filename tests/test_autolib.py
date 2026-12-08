@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from fakes import fake_cli  # noqa: E402
@@ -42,3 +43,10 @@ def test_best_match_like_the_real_index():
     assert lf.best_match("Foo", [{"name": "Foobar", "includes": []}]) is None
     assert [r["name"] for r in lf.rank("DHT", real)][:2] == ["DHTlib", "DHT sensor library"] or \
         lf.rank("DHT", real)[0]["name"] in ("DHTlib", "DHT sensor library")
+
+
+def test_out_of_memory_is_not_a_code_error():
+    import arduino_mcp as m
+    msg = m._oom_reply("x\nfatal error: runtime: out of memory")
+    assert msg.startswith("PC OUT OF MEMORY") and "not a problem in the code" in msg
+    assert m._OOM.search("[WinError 1455] The paging file is too small for this operation to complete")
