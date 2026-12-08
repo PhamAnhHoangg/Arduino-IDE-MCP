@@ -25,7 +25,9 @@ def opt(name, d=""):
 LIBS = {"Servo": ("1.2.2", ["Servo.h"], "Allows Arduino boards to control a variety of servo motors."),
         "ArduinoMotorCarrier": ("2.0.3", ["ArduinoMotorCarrier.h"], "Allows to use the Arduino Motor Carrier"),
         "DHT sensor library": ("1.4.6", ["DHT.h", "DHT_U.h"], "Arduino library for DHT11, DHT22 temperature sensors"),
-        "NewPing": ("1.9.7", ["NewPing.h"], "Ultrasonic sensor library")}
+        "NewPing": ("1.9.7", ["NewPing.h"], "Ultrasonic sensor library"),
+        "DHTlib": ("0.1.36", ["dht.h"], "AVR Optimized Library for DHT Temperature & Humidity Sensor")}
+NO_INDEX_INCLUDES = {"DHT sensor library"}   # like the real index: this entry lists no headers
 if a[:1] == ["version"]:
     print("arduino-cli  Version: 1.1.1 Commit: fake")
 elif a[:2] == ["board", "list"]:
@@ -64,13 +66,15 @@ elif a[:1] == ["upload"]:
     Path(os.environ["FAKE_UPLOADED"]).write_text(st.get("last_compiled", "")); print("uploaded")
 elif a[:2] == ["lib", "search"]:
     q = a[2].lower().replace(" ", "")
-    hits = [{"name": n, "latest": {"version": v, "sentence": s, "provides_includes": inc},
+    hits = [{"name": n, "latest": {"version": v, "sentence": s, "provides_includes": [] if n in NO_INDEX_INCLUDES else inc},
              "releases": {v: {}, "1.0.0": {}}} for n, (v, inc, s) in LIBS.items()
             if q in n.lower().replace(" ", "") or any(q in i.lower() for i in inc) or q in s.lower()]
     print(json.dumps({"libraries": hits, "status": "success"}) if "--format" in a else "\n".join(f'Name: "{h["name"]}"' for h in hits))
 elif a[:2] == ["lib", "list"]:
     have = ["Servo"] + st.get("installed", [])
     print(json.dumps({"installed_libraries": [{"library": {"name": n, "version": LIBS[n][0], "provides_includes": LIBS[n][1]}} for n in have if n in LIBS]}))
+elif a[:2] == ["lib", "uninstall"]:
+    st["installed"] = [n for n in st.get("installed", []) if n != a[2]]; save(); print(f"{a[2]} uninstalled")
 elif a[:2] == ["lib", "install"]:
     name = a[2].split("@")[0]; st.setdefault("installed", []).append(name); save(); print(f"{a[2]} installed")
 else:

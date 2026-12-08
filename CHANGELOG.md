@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.2
+- Fix: the automatic library install skipped `DHT.h` on a real PC. The Library Manager entry
+  "DHT sensor library" doesn't list its headers, so it never matched. Now a table of common
+  headers whose library name differs is checked first (DHT, LiquidCrystal_I2C, Adafruit_NeoPixel,
+  U8g2lib, ...), then a name whose first word is the header. After installing, it checks the
+  library really has the header and removes it again if not. "Which one?" lists the likeliest
+  libraries first instead of alphabetical ones.
+
 ## 0.12.1
 - `check_sketch` and `test_on_board` now install missing libraries by themselves: paste a sketch
   from anywhere, and every `#include` the Library Manager knows is installed and the sketch is

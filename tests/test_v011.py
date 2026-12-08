@@ -239,7 +239,7 @@ def test_offline_tools_through_mcp(tmp_path):
     assert "LOCKED 2 libraries" in lock and "profile 'pinned'" in lock
     assert lf.read_profile(d) == ["DHT sensor library@1.4.6", "Servo@1.2.2"]
     assert (d / "sketch.yaml").read_text().startswith("default_fqbn: arduino:avr:uno")
-    assert search.startswith("- DHT sensor library 1.4.6 <DHT.h, DHT_U.h>")
+    assert search.startswith("- DHT sensor library 1.4.6: ") and "DHTlib" in search   # real index lists no headers for it
     assert "flash" in size_ and "RAM" in size_ and "bot.ino (arduino:avr:uno)" in size_
     assert plot_.startswith("PLOT: 2 samples") and "(1 text lines skipped)" in plot_
     assert (tmp_path / "Documents" / "arduino-mcp-sketches" / "logs" / "given.html").exists()

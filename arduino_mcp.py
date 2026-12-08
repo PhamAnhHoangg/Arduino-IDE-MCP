@@ -409,18 +409,26 @@ def _compile(sk: "Sketch", fqbn: str, _auto: int = 6, _got: tuple = ()) -> tuple
         for h in missing[:5]:
             if h in own:
                 continue
-            m = lf.best_match(h, _lib_search(h))
-            if m:
-                _step(f"{h}.h missing, installing library {m['name']}")
-                if _exec(["lib", "install", m["name"]], 600)[0] == 0:
-                    got.append(f"{m['name']} (for {h}.h)")
+            results = _lib_search(h)
+            m = lf.best_match(h, results)
+            if not m or m["name"] in _installed_libs():
+                continue
+            _step(f"{h}.h missing, installing library {m['name']}")
+            if _exec(["lib", "install", m["name"]], 600)[0] != 0:
+                continue
+            _, listed = _exec(["lib", "list", "--format", "json"], 60)
+            if lf.installed_for(h, lf.parse_installed(listed)):   # it really brings <h.h>
+                got.append(f"{m['name']} (for {h}.h)")
+            else:
+                _step(f"{m['name']} doesn't contain {h}.h, removing it again")
+                _exec(["lib", "uninstall", m["name"]], 120)
         if len(got) > len(_got):   # the compiler stops at the first missing header: go round again
             return _compile(sk, fqbn, _auto - 1, tuple(got))
     if _got:
         parts.insert(0, f"INSTALLED MISSING LIBRARIES: {', '.join(_got)}")
     for h in missing[:2]:
-        _, names = _exec(["lib", "search", h, "--names"], 120)
-        cands = re.findall(r'^Name: "([^"]+)"', names, re.M)[:5]
+        import libfinder as lf
+        cands = [r["name"] for r in lf.rank(h, _lib_search(h))][:5]
         exact = [c for c in cands if c.replace(" ", "").lower() == h.lower()]
         parts.append(f"MISSING LIBRARY for {h}.h: " + (f"install_library('{exact[0]}')" if exact
                      else ("NEED INPUT: ask the user which to install: " + ", ".join(cands)) if cands

@@ -11,6 +11,24 @@ BUILTIN = {"Wire", "SPI", "EEPROM", "SoftwareSerial", "HID", "Keyboard", "Mouse"
            "avr/pgmspace", "avr/interrupt", "avr/io", "util/delay", "math", "stdio", "stdlib", "string"}
 PROFILE = "pinned"
 
+# Headers whose Library Manager name doesn't match them (and whose index entry may not list
+# the header). Checked first, so <DHT.h> gets "DHT sensor library", not DHTlib.
+KNOWN = {
+    "DHT": "DHT sensor library", "DHT_U": "DHT sensor library",
+    "Adafruit_Sensor": "Adafruit Unified Sensor", "LiquidCrystal_I2C": "LiquidCrystal I2C",
+    "Adafruit_NeoPixel": "Adafruit NeoPixel", "Adafruit_GFX": "Adafruit GFX Library",
+    "Adafruit_SSD1306": "Adafruit SSD1306", "Adafruit_BMP280": "Adafruit BMP280 Library",
+    "Adafruit_BME280": "Adafruit BME280 Library", "Adafruit_MPU6050": "Adafruit MPU6050",
+    "Adafruit_PWMServoDriver": "Adafruit PWM Servo Driver Library",
+    "DallasTemperature": "DallasTemperature", "OneWire": "OneWire", "IRremote": "IRremote",
+    "MFRC522": "MFRC522", "RTClib": "RTClib", "Keypad": "Keypad", "AccelStepper": "AccelStepper",
+    "TM1637Display": "TM1637", "U8g2lib": "U8g2", "U8x8lib": "U8g2", "FastLED": "FastLED",
+    "ArduinoJson": "ArduinoJson", "PubSubClient": "PubSubClient", "HX711": "HX711 Arduino Library",
+    "NewPing": "NewPing", "LedControl": "LedControl", "TinyGPSPlus": "TinyGPSPlus",
+    "ArduinoMotorCarrier": "ArduinoMotorCarrier", "Arduino_LSM6DS3": "Arduino_LSM6DS3",
+    "WiFiNINA": "WiFiNINA", "Stepper": "Stepper", "LiquidCrystal": "LiquidCrystal", "SD": "SD",
+}
+
 
 def _json(out: str):
     i = min([j for j in (out.find("{"), out.find("[")) if j >= 0], default=-1)
@@ -68,15 +86,30 @@ def installed_for(header: str, installed: dict) -> str:
 
 
 def best_match(header: str, results: list[dict]) -> dict | None:
-    """Pick the Library Manager entry for <header.h>: one that lists the header,
-    preferring a name that equals the header; else a name match."""
-    h = f"{header.split('/')[-1]}.h"
+    """Pick the Library Manager entry for <header.h>: a known name first, then one that lists
+    the header, preferring a name that equals the header; then a name whose first word is the
+    header (case as written: 'DHT sensor library' for DHT, not 'DHTlib')."""
+    base = header.split("/")[-1]
+    h = f"{base}.h"
+    if base in KNOWN:
+        want = KNOWN[base]
+        return next((r for r in results if r["name"] == want), {"name": want, "version": "", "includes": []})
     providing = [r for r in results if h in r["includes"]]
     for pool in (providing, results):
         for r in pool:
-            if _key(r["name"]) == _key(header):
+            if _key(r["name"]) == _key(base):
                 return r
-    return providing[0] if len(providing) == 1 else None
+    if len(providing) == 1:
+        return providing[0]
+    first = [r for r in results if re.split(r"[\s_-]+", r["name"].strip())[0] == base]
+    return first[0] if len(first) == 1 else None
+
+
+def rank(header: str, results: list[dict]) -> list[dict]:
+    """Search results most likely to be the library for <header.h> first (for asking the user)."""
+    k = _key(header)
+    return sorted(results, key=lambda r: (k not in _key(r["name"]), f"{header}.h" not in r["includes"],
+                                          len(r["name"])))
 
 
 def fmt_search(results: list[dict], limit: int = 8) -> str:
