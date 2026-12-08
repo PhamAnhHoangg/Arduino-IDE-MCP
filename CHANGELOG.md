@@ -42,8 +42,9 @@ Still open, to test next on a real PC:
   while Claude works in the Arduino IDE:
   - `ide type` writes the code into the sketch file word by word and the IDE shows it as it grows
     (no select-all, no pasting, no clipboard). `how="keys"` is the old way.
-  - The Sketch menu clicks don't bring the IDE to the front, and the menu is closed without the
-    Escape key.
+  - The Sketch menu is clicked without calling the IDE to the front and closed without the Escape
+    key. (Correction: in a real test the menu click still brought the IDE to the front; 0.12.13
+    presses Verify in the background instead.)
   - An IDE window that is already open is left where it is.
   - No Ctrl+R / Ctrl+U fallback unless `ARDUINO_MCP_IDE_KEYS=1`.
 
