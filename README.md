@@ -182,9 +182,10 @@ For any other board, tell Claude ("use an Uno") or change the default in
 - **`ide upload`** clicks **Sketch > Upload** in the IDE's menu (UI Automation
   through `comtypes`), which **does bring the IDE to the front**. `test_on_board`
   uploads without the IDE.
-- **Pages** (wiring steps, parts guide, plots, Falstad) open in the browser only
-  the first time. After that the file is just updated: reload its tab when you
-  want to look. `ARDUINO_MCP_OPEN_PAGES=0` never opens them.
+- **Pages** (wiring steps, parts guide, plots, Falstad) don't open by
+  themselves: Claude gives the link and you open it when you want. Later runs
+  update the same file, so reload its tab. `ARDUINO_MCP_BROWSER=1` opens each
+  page once.
 - **Opening a sketch** that isn't open yet starts a new IDE window. If it takes
   the focus, the focus goes back to your window right away.
 - **Why not computer use?** Each screenshot step costs roughly 1,000 to 1,500

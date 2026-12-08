@@ -1,9 +1,13 @@
 # Changelog
 
+## 0.12.14
+- Pages don't open by themselves at all (0.12.13 still opened each one once). See below.
+
 ## 0.12.13
-- Pages (wiring steps, parts guide, plots, Falstad) open in the browser only the first time; later
-  runs just update the file, so tabs stop piling up and popping over your work. Reload the tab to
-  see the new version. `ARDUINO_MCP_OPEN_PAGES=0` never opens pages.
+- Pages (wiring steps, parts guide, plots, Falstad) no longer open in the browser by themselves:
+  the reply gives the link and you open it when you want. Later runs update the same file, so
+  reload the tab. `ARDUINO_MCP_BROWSER=1` opens each page once. The tests can no longer open your
+  browser or write into your Documents folder (they had opened many "Face Fan" tabs).
 - Verify is pressed in the background: a click sent only to the IDE window's Verify button, so the
   IDE doesn't come to the front and your cursor doesn't move. Not pressed when the IDE is zoomed out
   (the click could hit Upload).

@@ -188,10 +188,11 @@ def test_pages_open_only_the_first_time(monkeypatch, tmp_path):
     opened = []
     monkeypatch.setattr(webbrowser, "open", lambda u: opened.append(u))
     monkeypatch.setattr(m, "_PAGES_SEEN", tmp_path / "seen.json")
+    page0 = tmp_path / "x.html"
+    assert m._open_page(page0) is False and opened == []          # default: never opened
+    monkeypatch.setenv("ARDUINO_MCP_BROWSER", "1")
     page = tmp_path / "face_fan_wiring_steps.html"
     page.write_text("x")
     assert m._open_page(page) is True
     assert m._open_page(page) is False and m._open_page(page) is False
     assert len(opened) == 1                      # one tab, not one per call
-    monkeypatch.setenv("ARDUINO_MCP_OPEN_PAGES", "0")
-    assert m._open_page(tmp_path / "other.html") is False and len(opened) == 1

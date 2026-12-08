@@ -1887,13 +1887,12 @@ _PAGES_SEEN = SCRATCH / "opened_pages.json"
 
 
 def _open_page(target, suffix: str = "") -> bool:
-    """Open a page in the browser only the FIRST time for that file (remembered across sessions),
-    so tabs don't keep popping up over the user's work. Later calls just rewrite the file: the
-    tab that is already open shows the new version when it is reloaded.
-    ARDUINO_MCP_OPEN_PAGES=0: never open pages, only give the path."""
+    """Pages are NOT opened by default: the reply gives the link and the user opens it when they
+    want, so no tab pops up over their work. Later runs rewrite the same file (reload the tab).
+    ARDUINO_MCP_BROWSER=1: open each page in the browser, but only the first time for that file."""
     key = str(target)
-    if os.environ.get("ARDUINO_MCP_OPEN_PAGES", "1") == "0":
-        _step(f"page ready (not opened): {key}")
+    if os.environ.get("ARDUINO_MCP_BROWSER") != "1":
+        _step(f"page ready, not opened (open it when you want): {key}")
         return False
     try:
         seen = set(json.loads(_PAGES_SEEN.read_text(encoding="utf-8")))
