@@ -456,10 +456,8 @@ def _compile(sk: "Sketch", fqbn: str, _auto: int = 6, _got: tuple = ()) -> tuple
             if not m or m["name"] in _installed_libs():
                 continue
             _step(f"{h}.h missing, installing library {m['name']}")
-            _ide_library(m["name"])        # show it in the IDE's Library Manager first
             if _exec(["lib", "install", m["name"]], 600)[0] != 0:
                 continue
-            _ide_library(m["name"])        # search again: the IDE now shows it INSTALLED
             _, listed = _exec(["lib", "list", "--format", "json"], 60)
             if lf.installed_for(h, lf.parse_installed(listed)):   # it really brings <h.h>
                 got.append(f"{m['name']} (for {h}.h)")
@@ -608,7 +606,10 @@ _IDE_VIEW = {"hint": ""}   # set while check_sketch has the sketch open in the I
 def _ide_library(name: str):
     """Windows: open the Arduino IDE's Library Manager (Ctrl+Shift+I) and search for `name`,
     so the user sees the library the MCP is installing. Does nothing without an IDE window."""
-    if not _IDE_VIEW["hint"] or not sys.platform.startswith("win"):
+    # DISABLED (0.12.7): Ctrl+Shift+I toggles the panel, so a second call typed into the sketch
+    # editor and erased the code. Needs a way to confirm the search box has focus first.
+    if os.environ.get("ARDUINO_MCP_IDE_LIBRARY_UI") != "unsafe-test" or not _IDE_VIEW["hint"] \
+            or not sys.platform.startswith("win"):
         return
     try:
         w = _find_ide(_IDE_VIEW["hint"])

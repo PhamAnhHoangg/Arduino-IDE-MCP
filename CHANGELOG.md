@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.7
+- **Fix (important):** 0.12.6 could erase the open sketch. It opened the IDE's Library Manager
+  with Ctrl+Shift+I, but that key toggles the panel, so the second search was typed into the
+  code editor and saved. The Library Manager typing is removed. Libraries are still installed
+  automatically, and Verify is still pressed in the IDE afterwards. Don't use 0.12.6.
+
 ## 0.12.6
 - Missing libraries are shown in the Arduino IDE itself: its Library Manager opens and searches
   for each library while it is installed, then Verify is pressed in the IDE.

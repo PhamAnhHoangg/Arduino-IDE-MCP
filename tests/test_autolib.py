@@ -106,7 +106,7 @@ def test_live_window_opens_once_on_windows(monkeypatch):
     assert not {"stdin", "stdout", "stderr"} & set(kw)
 
 
-def test_library_shown_in_ide_library_manager(monkeypatch):
+def test_library_manager_typing_is_disabled(monkeypatch):
     import types
     import arduino_mcp as m
     keys, clip = [], {"v": "mine"}
@@ -122,5 +122,5 @@ def test_library_shown_in_ide_library_manager(monkeypatch):
     assert keys == []                                   # no IDE view: nothing pressed
     m._IDE_VIEW["hint"] = "weather"
     m._ide_library("NewPing")
+    assert keys == []                                   # disabled: it once typed into the sketch
     m._IDE_VIEW["hint"] = ""
-    assert keys[0] == (0x11, 0x10, ord("I")) and (0x11, ord("V")) in keys and clip["v"] == "mine"
