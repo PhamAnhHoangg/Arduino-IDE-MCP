@@ -157,6 +157,12 @@ For any other board, tell Claude ("use an Uno") or change the default in
 - **Every reply says what ran:** a short `[did: ...]` line lists each
   arduino-cli command, port and time. The full log is in
   `Documents/arduino-mcp-sketches/arduino-mcp.log`.
+- **Live window (Windows):** the first tool call opens a small "Arduino MCP - what Claude is
+  doing" window that prints each step as it happens: compiles, library installs, uploads.
+  Close it any time; `ARDUINO_MCP_LIVE_WINDOW=0` turns it off.
+- **Missing libraries, in view:** when a check installs missing libraries, it then presses
+  Verify in the Arduino IDE window, so you watch the IDE compile with them
+  (`ARDUINO_MCP_IDE_VERIFY=0` turns that off).
 
 <details>
 <summary><b>Typing into the IDE, Verify/Upload buttons, and why not computer use</b></summary>

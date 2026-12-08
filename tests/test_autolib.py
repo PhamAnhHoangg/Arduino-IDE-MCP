@@ -86,3 +86,16 @@ def test_ide_open_says_when_it_did_not_open_and_retries(monkeypatch, tmp_path):
     out = m._open_in_ide(ino)
     assert out.startswith("ARDUINO IDE DID NOT OPEN") and "0.4 GB RAM free" in out and "low on memory" in out
     assert m._open_in_ide(ino).startswith("Opened in Arduino IDE") and calls["start"] == 2   # tried again
+
+
+def test_live_window_opens_once_on_windows(monkeypatch):
+    import types
+    import arduino_mcp as m
+    started = []
+    monkeypatch.setattr(m, "sys", types.SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(m.subprocess, "Popen", lambda cmd, **kw: started.append(cmd))
+    monkeypatch.setitem(m._LIVE, "started", False)
+    monkeypatch.delenv("ARDUINO_MCP_LIVE_WINDOW", raising=False)
+    m._live_window()
+    m._live_window()
+    assert len(started) == 1 and "Get-Content" in started[0][-1] and "-Wait" in started[0][-1]

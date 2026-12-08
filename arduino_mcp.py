@@ -122,6 +122,28 @@ def _short(text: str) -> str:
     return re.sub(r"(?:[A-Za-z]:)?(?:[\\/][^\s'\"\\/]+){3,}[\\/]([^\\/\s'\"]+)", r"\1", text)
 
 
+_LIVE = {"started": False}
+
+
+def _live_window():
+    """Windows: once per session, open a small console window that shows every step live
+    (the same lines as arduino-mcp.log), so the user sees library installs and compiles as
+    they happen. ARDUINO_MCP_LIVE_WINDOW=0 turns it off."""
+    if _LIVE["started"] or not sys.platform.startswith("win") or os.environ.get("ARDUINO_MCP_LIVE_WINDOW", "1") == "0":
+        return
+    _LIVE["started"] = True
+    try:
+        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        LOG_FILE.touch()
+        ps = ("$Host.UI.RawUI.WindowTitle = 'Arduino MCP - what Claude is doing'; "
+              "Write-Host 'Live log of the Arduino MCP. You can close this window any time.' -ForegroundColor Cyan; "
+              f"Get-Content -LiteralPath '{LOG_FILE}' -Tail 0 -Wait")
+        subprocess.Popen(["powershell", "-NoProfile", "-NoExit", "-Command", ps],
+                         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10), stdin=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
 def _step(text: str):
     line = f"[{time.strftime('%H:%M:%S')}] {text}"
     _STEPS.append(_short(text))
@@ -138,6 +160,7 @@ def tool(fn):
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         _STEPS.clear()
+        _live_window()
         with open(LOG_FILE, "a", encoding="utf-8") if LOG_FILE.parent.exists() else open(os.devnull, "w") as f:
             f.write(f"\n[{time.strftime('%H:%M:%S')}] TOOL {fn.__name__} "
                     f"{ {k: (f'<{len(v)} chars>' if k == 'code' and v else v) for k, v in kwargs.items()} }\n")
@@ -871,6 +894,13 @@ def _check_sketch(sketch_path: str = "", code: str = "", fqbn: str = "",
         _, fqbn = _resolve("", fqbn, sk.dir if not sk.tmp else None, need_port=False)
         ide = _open_in_ide(sk.ino, fqbn=fqbn) if show_in_ide else ""
         ok, report = _compile(sk, fqbn)
+        if (ok and show_in_ide and "INSTALLED MISSING LIBRARIES" in report and sys.platform.startswith("win")
+                and os.environ.get("ARDUINO_MCP_IDE_VERIFY", "1") != "0"):
+            # show it in the IDE too: Verify there now finds the new libraries and compiles in view
+            try:
+                report += "\nIN ARDUINO IDE: " + _press_in_ide("r", sk.ino.stem)
+            except Exception as e:
+                _step(f"could not press Verify in Arduino IDE: {e}")
         src = sk.ino.read_text(encoding="utf-8", errors="replace")
         notes = _static_checks(src, fqbn) + pins.check_pins(src, fqbn)
         spec_file = sk.src_dir / "wiring.json"

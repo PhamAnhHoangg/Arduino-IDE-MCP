@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.5
+- Transparency: on Windows the first tool call opens a live "Arduino MCP - what Claude is doing"
+  window that shows every step (compile, library install, upload) as it happens.
+- After installing missing libraries, `check_sketch` presses Verify in the Arduino IDE window, so
+  you see the IDE compile with the new libraries too.
+
 ## 0.12.4
 - Opening a sketch in Arduino IDE (Windows) now waits up to 30 s for its window and says
   `Opened` only when it really shows. If it never shows, it says `ARDUINO IDE DID NOT OPEN` with
