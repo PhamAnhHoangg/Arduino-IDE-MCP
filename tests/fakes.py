@@ -76,7 +76,10 @@ elif a[:2] == ["lib", "list"]:
 elif a[:2] == ["lib", "uninstall"]:
     st["installed"] = [n for n in st.get("installed", []) if n != a[2]]; save(); print(f"{a[2]} uninstalled")
 elif a[:2] == ["lib", "install"]:
-    name = a[2].split("@")[0]; st.setdefault("installed", []).append(name); save(); print(f"{a[2]} installed")
+    names = [x.split("@")[0] for x in a[2:]]
+    if any(n not in LIBS for n in names):
+        print("Error installing: library not found", file=sys.stderr); sys.exit(1)
+    st.setdefault("installed", []).extend(names); save(); print(" ".join(a[2:]) + " installed")
 else:
     print("fake arduino-cli: unknown " + " ".join(a), file=sys.stderr); sys.exit(2)
 '''

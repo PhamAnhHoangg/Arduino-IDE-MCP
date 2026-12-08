@@ -170,7 +170,7 @@ For any other board, tell Claude ("use an Uno") or change the default in
   **Arduino IDE 2.3 does not read that file** (tested), so for the IDE's own
   buttons pick the board once in the IDE's dropdown; it remembers it.
 - **`ide type` (Windows)** brings the sketch's IDE window to the front, clicks
-  once in the editor, clears it and pastes the code line by line (so auto-indent
+  once in the editor, clears it and pastes the code word by word (so auto-indent
   and auto-closing brackets can't mangle it). It sends keys only while that
   window is in front and stops if you click away, then saves (Ctrl+S) and
   checks the saved file matches. It borrows the clipboard and puts your text back.

@@ -448,22 +448,37 @@ def _compile(sk: "Sketch", fqbn: str, _auto: int = 6, _got: tuple = ()) -> tuple
         import libfinder as lf
         own = {f.stem for f in sk.src_dir.iterdir() if f.suffix in (".h", ".hpp")}
         got = list(_got)
-        for h in missing[:5]:
+        # The compiler stops at the first missing header, so also take every other #include the
+        # known-libraries table covers: one install for all of them instead of a round each.
+        try:
+            src = "\n".join(f.read_text(encoding="utf-8", errors="replace") for f in sk.src_dir.iterdir()
+                            if f.suffix in (".ino", ".h", ".hpp", ".cpp", ".c"))
+        except Exception:
+            src = ""
+        wanted = list(dict.fromkeys(missing[:5] + [h for h in lf.headers(src) if h in lf.KNOWN]))
+        have = _installed_libs()
+        todo = {}   # library name -> header
+        for h in wanted:
             if h in own:
                 continue
-            results = _lib_search(h)
-            m = lf.best_match(h, results)
-            if not m or m["name"] in _installed_libs():
-                continue
-            _step(f"{h}.h missing, installing library {m['name']}")
-            if _exec(["lib", "install", m["name"]], 600)[0] != 0:
-                continue
+            m = {"name": lf.KNOWN[h]} if h in lf.KNOWN else lf.best_match(h, _lib_search(h))
+            if m and m["name"] not in have and m["name"] not in todo:
+                todo[m["name"]] = h
+        if todo:
+            for name, h in todo.items():
+                _step(f"{h}.h missing, installing library {name}")
+            names = list(todo)
+            if _exec(["lib", "install", *names], 600)[0] != 0 and len(names) > 1:
+                for n in names:   # one bad name fails the whole call: try them one by one
+                    _exec(["lib", "install", n], 600)
             _, listed = _exec(["lib", "list", "--format", "json"], 60)
-            if lf.installed_for(h, lf.parse_installed(listed)):   # it really brings <h.h>
-                got.append(f"{m['name']} (for {h}.h)")
-            else:
-                _step(f"{m['name']} doesn't contain {h}.h, removing it again")
-                _exec(["lib", "uninstall", m["name"]], 120)
+            inst = lf.parse_installed(listed)
+            for name, h in todo.items():
+                if lf.installed_for(h, inst):   # it really brings <h.h>
+                    got.append(f"{name} (for {h}.h)")
+                elif name in inst:
+                    _step(f"{name} doesn't contain {h}.h, removing it again")
+                    _exec(["lib", "uninstall", name], 120)
         if len(got) > len(_got):   # the compiler stops at the first missing header: go round again
             return _compile(sk, fqbn, _auto - 1, tuple(got))
     if _got:
@@ -1263,10 +1278,10 @@ def _menu_in_ide(action: str, title_hint: str) -> str:
 
 
 def type_in_ide(code: str, sketch_path: str = "", lines_per_step: int = 1,
-                delay: float = 0.05) -> str:
+                delay: float = 0.05, by: str = "word") -> str:
     """Windows: put `code` into the sketch's open Arduino IDE editor where the
-    user can watch it appear line by line, then save (Ctrl+S) and check the
-    saved file matches. Keys go ONLY to that IDE window; it stops if the user
+    user can watch it appear word by word (by="line": line by line), then save
+    (Ctrl+S) and check the saved file matches. Keys go ONLY to that IDE window; it stops if the user
     clicks away. sketch_path: the sketch (default: the mcp_sketch scratch)."""
     if not sys.platform.startswith("win"):
         return "type_in_ide only works on Windows. Use check_sketch(code=...) instead."
@@ -1299,17 +1314,24 @@ def type_in_ide(code: str, sketch_path: str = "", lines_per_step: int = 1,
         step = max(1, lines_per_step)
         done = 0
         _, _, user32 = _win()
+        chunks = []   # (text, lines it finishes)
         for i in range(0, len(lines), step):
+            block = "\n".join(lines[i:i + step]) + ("\n" if i + step < len(lines) else "")
+            parts = re.findall(r"\s*\S+\s*|\s+", block) if by == "word" else [block]
+            parts = parts or [block]
+            chunks += [(p, 0) for p in parts[:-1]] + [(parts[-1], len(lines[i:i + step]))]
+        for chunk, n_lines in chunks:
+            if not chunk:
+                continue
             if user32.GetForegroundWindow() != hwnd:
                 _step(f"STOPPED after {done} lines: IDE window lost focus")
                 if saved_clip is not None:
                     _set_clipboard(saved_clip)
                 return (f"STOPPED after {done}/{len(lines)} lines because the IDE window lost focus "
                         f"(nothing was typed anywhere else). Ask the user not to click away, then retry.")
-            chunk = "\n".join(lines[i:i + step]) + ("\n" if i + step < len(lines) else "")
             _set_clipboard(chunk)
             _chord(0x11, ord("V"))  # paste is literal: no auto-indent / auto-close brackets
-            done += len(lines[i:i + step])
+            done += n_lines
             time.sleep(max(0.0, delay))
         _step(f"typed {done} lines into '{title}'")
         time.sleep(0.2)
@@ -1882,8 +1904,8 @@ def library(name: str = "", filter: str = "", search: str = "", lock: str = "", 
 @tool
 def ide(action: str, code: str = "", sketch_path: str = "") -> str:
     """Arduino IDE window (Windows), for the user to watch. action: open | type (put code
-    in the editor line by line, save, verify file) | verify | upload (press the IDE button;
-    needs board picked in IDE; can't read result)."""
+    in the editor word by word as the user watches, save, verify file) | verify | upload
+    (click Sketch > Verify/Compile or Upload in the IDE menu; can't read result)."""
     a = action.lower().strip()
     if a == "open":
         try:  # save the board that is plugged in (if exactly one kind), never a guess

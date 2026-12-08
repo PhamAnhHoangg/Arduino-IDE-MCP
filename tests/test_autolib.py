@@ -23,6 +23,9 @@ def test_missing_libraries_install_themselves(tmp_path):
     first, again = out
     assert "INSTALLED MISSING LIBRARIES: DHT sensor library (for DHT.h), NewPing (for NewPing.h)" in first
     assert "COMPILE OK weather.ino" in first and "MISSING LIBRARY" not in first
+    did = first[first.index("[did:"):]
+    # both installed in one go: no Library Manager search, one install, two compiles (not three)
+    assert "lib search" not in did and did.count("lib install") == 1 and did.count("compile") == 2
     assert "COMPILE OK" in again and "INSTALLED" not in again
 
 

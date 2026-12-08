@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.10
+- Faster library auto-install: every #include the known-libraries table covers is installed in
+  one go, without a Library Manager search, so the IDE's Verify click comes sooner (2 compiles
+  instead of 3 for a sketch with two missing libraries).
+- `ide type` puts the code in the editor word by word (was line by line), so you see it being
+  written. `by="line"` keeps the old way.
+
 ## 0.12.9
 - Tested on a real PC: libraries installed by themselves, then Sketch > Verify/Compile was clicked
   in the IDE and it compiled.

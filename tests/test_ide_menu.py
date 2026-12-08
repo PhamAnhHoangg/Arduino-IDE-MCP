@@ -80,3 +80,36 @@ def test_unclear_click_never_presses_the_shortcut_too(monkeypatch):
     m, calls, keys = _fake(monkeypatch, [(1, "opened the Sketch menu\nRESULT stopped: clicking 'Upload' failed: timeout\n")])
     out = m._menu_in_ide("upload", "weather")
     assert out.startswith("Not sure the IDE menu click happened") and keys == []   # no double upload
+
+
+def test_type_goes_word_by_word(monkeypatch, tmp_path):
+    import arduino_mcp as m
+    d = tmp_path / "demo"
+    d.mkdir()
+    ino = d / "demo.ino"
+    ino.write_text("")
+    pasted, clip = [], {"v": None}
+    monkeypatch.setattr(m, "sys", types.SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(m, "_find_ide", lambda hint="", wait=0: (7, "demo | Arduino IDE 2.3.11"))
+    monkeypatch.setattr(m, "_focus", lambda h: True)
+    monkeypatch.setattr(m, "_click_editor", lambda h: None)
+    monkeypatch.setattr(m, "_get_clipboard", lambda: "mine")
+    monkeypatch.setattr(m, "_set_clipboard", lambda t: clip.__setitem__("v", t) or True)
+    monkeypatch.setattr(m, "_win", lambda: (None, None, types.SimpleNamespace(GetForegroundWindow=lambda: 7)))
+    monkeypatch.setattr(m.time, "sleep", lambda s: None)
+
+    def chord(*vk):
+        if vk == (0x11, ord("V")):
+            pasted.append(clip["v"])
+        elif vk == (0x11, ord("S")):
+            import os
+            ino.write_text("".join(pasted))
+            os.utime(ino, (1e9 + 5, 1e9 + 5))
+    monkeypatch.setattr(m, "_chord", chord)
+    import os
+    os.utime(ino, (1e9, 1e9))
+    code = "void setup() {\n  Serial.begin(9600);\n}\n"
+    out = m.type_in_ide(code, sketch_path=str(ino))
+    assert out.startswith("TYPED OK"), out
+    assert "".join(pasted) == code
+    assert pasted[:3] == ["void ", "setup() ", "{\n"] and "  Serial.begin(9600);\n" in pasted
