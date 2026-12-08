@@ -37,7 +37,7 @@ def say(text: str):
 
 def main(argv) -> int:
     if not sys.platform.startswith("win"):
-        say("RESULT stopped: Windows only")
+        say("RESULT stopped: Windows only, nothing clicked")
         return 1
     args = [a for a in argv if a != "--find"]
     find = "--find" in argv
@@ -49,7 +49,7 @@ def main(argv) -> int:
         import comtypes
         import comtypes.client
     except ImportError:
-        say("RESULT stopped: comtypes is not installed")
+        say("RESULT stopped: comtypes is not installed, nothing clicked")
         return 3
     import ctypes
     import threading
@@ -143,7 +143,7 @@ def main(argv) -> int:
         return 1
     err = press(hwnd, MENU)
     if err:
-        say(f"RESULT stopped: could not open '{MENU}': {err}")
+        say(f"RESULT stopped: could not open '{MENU}': {err}, nothing clicked")
         return 1
     say(f"opened the {MENU} menu")
 
@@ -159,8 +159,9 @@ def main(argv) -> int:
         return 1
     h, el = hit
     if find:
+        enabled = bool(el.CurrentIsEnabled)  # read while the menu is still open
         close_menu(pid)
-        say(f"RESULT found: '{MENU} > {item}' (enabled={bool(el.CurrentIsEnabled)})")
+        say(f"RESULT found: '{MENU} > {item}' (enabled={enabled})")
         return 0
     if not el.CurrentIsEnabled:
         close_menu(pid)

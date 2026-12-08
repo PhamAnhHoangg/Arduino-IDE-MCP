@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.9
+- Tested on a real PC: libraries installed by themselves, then Sketch > Verify/Compile was clicked
+  in the IDE and it compiled.
+- Safety: the Ctrl+R / Ctrl+U fallback is used only when it's certain nothing was clicked, so
+  Upload can't run twice.
+- `ide_menu.py --find` reports the item's real enabled state. Outdated sketch.yaml note removed.
+
 ## 0.12.8
 - Verify and Upload are real clicks in the Arduino IDE menu: the Sketch menu opens and
   Verify/Compile or Upload is clicked, so you see it happen in the IDE (Windows, UI Automation via

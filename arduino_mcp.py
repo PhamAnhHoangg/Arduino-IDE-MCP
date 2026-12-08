@@ -1252,6 +1252,12 @@ def _menu_in_ide(action: str, title_hint: str) -> str:
         return "Clicked " + last.removeprefix("clicked: ") + " (through the IDE menu)."
     if "no Arduino IDE window" in last:
         return "No Arduino IDE window found. Open the sketch first (ide open)."
+    if "nothing clicked" not in last:
+        # the click may have gone through (error after it, or a timeout): pressing the shortcut too
+        # could verify or upload twice
+        _step(f"IDE menu click unclear ({last}); no shortcut pressed")
+        return (f"Not sure the IDE menu click happened ({last}). Nothing else was pressed, so it can't "
+                f"run twice. Look at the IDE; confirm with check_sketch / serial.")
     _step(f"menu click not possible ({last}); using the shortcut Ctrl+{keys.upper()} instead")
     return _press_in_ide(keys, title_hint)
 
@@ -1337,8 +1343,8 @@ def ide_button(action: str = "verify", sketch_name: str = "") -> str:
     if a not in ("verify", "upload"):
         return "action must be 'verify' or 'upload'."
     return _menu_in_ide(a, sketch_name) + (
-        "\nArduino IDE ignores sketch.yaml: if it says 'No board selected', the user must pick "
-        "the board once in the IDE's board dropdown (it remembers it). Or use test_on_board.")
+        "\nIt can't read the IDE's result: confirm with check_sketch or serial. If the IDE fails with "
+        "'No board selected', pick the board once in the IDE's board dropdown (it remembers it).")
 
 
 # ---------------------------------------------------------------- parts + wiring page

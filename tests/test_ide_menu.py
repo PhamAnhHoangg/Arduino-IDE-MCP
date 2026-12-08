@@ -60,7 +60,7 @@ def test_upload_uses_the_exact_item(monkeypatch):
 
 
 def test_missing_comtypes_is_installed_once(monkeypatch):
-    m, calls, keys = _fake(monkeypatch, [(3, "RESULT stopped: comtypes is not installed\n"),
+    m, calls, keys = _fake(monkeypatch, [(3, "RESULT stopped: comtypes is not installed, nothing clicked\n"),
                                          (0, "RESULT clicked: Sketch > Verify/Compile in 'x'\n")])
     assert m._menu_in_ide("verify", "weather").startswith("Clicked")
     assert calls[1][0] == "pip" and "comtypes>=1.4" in calls[1][1]
@@ -74,3 +74,9 @@ def test_falls_back_to_the_shortcut_when_the_menu_cannot_be_used(monkeypatch):
 def test_no_window_no_keys(monkeypatch):
     m, calls, keys = _fake(monkeypatch, [(1, "RESULT stopped: no Arduino IDE window for 'weather'\n")])
     assert m._menu_in_ide("verify", "weather").startswith("No Arduino IDE window") and keys == []
+
+
+def test_unclear_click_never_presses_the_shortcut_too(monkeypatch):
+    m, calls, keys = _fake(monkeypatch, [(1, "opened the Sketch menu\nRESULT stopped: clicking 'Upload' failed: timeout\n")])
+    out = m._menu_in_ide("upload", "weather")
+    assert out.startswith("Not sure the IDE menu click happened") and keys == []   # no double upload
