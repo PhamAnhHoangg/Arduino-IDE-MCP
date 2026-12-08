@@ -174,9 +174,15 @@ For any other board, tell Claude ("use an Uno") or change the default in
   and auto-closing brackets can't mangle it). It sends keys only while that
   window is in front and stops if you click away, then saves (Ctrl+S) and
   checks the saved file matches. It borrows the clipboard and puts your text back.
-- **`ide verify` / `ide upload`** press Ctrl+R / Ctrl+U in the IDE window, only
-  if it is really in front. They can't read the IDE's result, so Claude confirms
-  with a normal check afterwards.
+- **`ide verify` / `ide upload`** open the IDE's **Sketch** menu and click
+  **Verify/Compile** or **Upload**, so you see the menu open and the click
+  happen (Windows UI Automation through `comtypes`, installed on first use; no
+  typing). When `check_sketch` has just installed missing libraries, it clicks
+  Sketch > Verify/Compile the same way. If the menu can't be used (IDE not in
+  English, `comtypes` missing) it falls back to Ctrl+R / Ctrl+U, only if the IDE
+  is really in front. Library installs themselves run through arduino-cli: the
+  IDE's Install button can't be reached safely. The IDE's result can't be read
+  either, so Claude confirms with a normal check afterwards.
 - **Why not computer use?** Each screenshot step costs roughly 1,000 to 1,500
   tokens and a few seconds, so a compile, fix and upload loop would take minutes
   and tens of thousands of tokens. Arduino IDE 2 has no official API. So the real

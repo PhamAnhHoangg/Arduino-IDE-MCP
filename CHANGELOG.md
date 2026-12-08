@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.8
+- Verify and Upload are real clicks in the Arduino IDE menu: the Sketch menu opens and
+  Verify/Compile or Upload is clicked, so you see it happen in the IDE (Windows, UI Automation via
+  `comtypes`, installed on first use; no typing). Used by `ide verify`, `ide upload`, and by
+  `check_sketch` after it installs missing libraries. If the menu can't be used (IDE not in
+  English) it falls back to the Ctrl+R / Ctrl+U shortcut.
+
 ## 0.12.7
 - **Fix (important):** 0.12.6 could erase the open sketch. It opened the IDE's Library Manager
   with Ctrl+Shift+I, but that key toggles the panel, so the second search was typed into the

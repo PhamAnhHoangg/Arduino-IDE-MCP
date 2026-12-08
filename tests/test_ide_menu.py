@@ -1,0 +1,76 @@
+"""Clicking Sketch > Verify/Compile / Upload through the IDE menu (ide_menu.py), with fakes."""
+import subprocess
+import types
+
+import ide_menu
+
+
+def test_clean_strips_the_shortcut():
+    assert ide_menu.clean("Verify/Compile Ctrl+R") == "Verify/Compile"
+    assert ide_menu.clean("Upload Ctrl+U") == "Upload"
+    assert ide_menu.clean("Upload Using Programmer Ctrl+Shift+U") == "Upload Using Programmer"
+    assert ide_menu.clean("&Sketch") == "Sketch"
+
+
+def test_pick_window_needs_the_right_sketch():
+    wins = [(1, "Claude", 5), (2, "blink | Arduino IDE 2.3.11", 9), (3, "weather | Arduino IDE 2.3.11", 9)]
+    assert ide_menu.pick_window(wins, "weather")[0] == 3
+    assert ide_menu.pick_window(wins, "weath") is None          # no prefix match on another sketch
+    assert ide_menu.pick_window(wins, "")[0] == 2
+    assert ide_menu.pick_window([(1, "Claude", 5)], "") is None
+
+
+def test_not_windows_stops(capsys):
+    if not ide_menu.sys.platform.startswith("win"):
+        assert ide_menu.main(["weather"]) == 1
+        assert "RESULT stopped" in capsys.readouterr().out
+
+
+def _fake(monkeypatch, results):
+    import arduino_mcp as m
+    calls, keys = [], []
+    monkeypatch.setattr(m, "sys", types.SimpleNamespace(platform="win32", executable="python"))
+    seq = list(results)
+
+    def run(args):
+        calls.append(args)
+        rc, out = seq.pop(0)
+        return subprocess.CompletedProcess(args, rc, out, "")
+    monkeypatch.setattr(m, "_run_menu", run)
+    monkeypatch.setattr(m.subprocess, "run", lambda *a, **k: calls.append(("pip", a[0])))
+    monkeypatch.setattr(m, "_press_in_ide", lambda k, hint: keys.append(k) or f"Pressed Ctrl+{k.upper()}.")
+    monkeypatch.setitem(m._COMTYPES_TRIED, "pip", False)
+    m._STEPS.clear()
+    return m, calls, keys
+
+
+def test_verify_clicks_the_menu(monkeypatch):
+    m, calls, keys = _fake(monkeypatch, [(0, "brought 'weather | Arduino IDE' to the front\nopened the Sketch menu\n"
+                                             "RESULT clicked: Sketch > Verify/Compile in 'weather | Arduino IDE'\n")])
+    out = m._menu_in_ide("verify", "weather")
+    assert out.startswith("Clicked Sketch > Verify/Compile") and keys == []
+    assert calls == [["weather", "Verify/Compile"]]
+    assert any("opened the Sketch menu" in s for s in m._STEPS)
+
+
+def test_upload_uses_the_exact_item(monkeypatch):
+    m, calls, keys = _fake(monkeypatch, [(0, "RESULT clicked: Sketch > Upload in 'x'\n")])
+    assert m.ide_button("upload", "weather").startswith("Clicked Sketch > Upload")
+    assert calls == [["weather", "Upload"]]
+
+
+def test_missing_comtypes_is_installed_once(monkeypatch):
+    m, calls, keys = _fake(monkeypatch, [(3, "RESULT stopped: comtypes is not installed\n"),
+                                         (0, "RESULT clicked: Sketch > Verify/Compile in 'x'\n")])
+    assert m._menu_in_ide("verify", "weather").startswith("Clicked")
+    assert calls[1][0] == "pip" and "comtypes>=1.4" in calls[1][1]
+
+
+def test_falls_back_to_the_shortcut_when_the_menu_cannot_be_used(monkeypatch):
+    m, calls, keys = _fake(monkeypatch, [(1, "RESULT stopped: no 'Sketch' menu (IDE not in English?), nothing clicked\n")])
+    assert m._menu_in_ide("verify", "weather") == "Pressed Ctrl+R." and keys == ["r"]
+
+
+def test_no_window_no_keys(monkeypatch):
+    m, calls, keys = _fake(monkeypatch, [(1, "RESULT stopped: no Arduino IDE window for 'weather'\n")])
+    assert m._menu_in_ide("verify", "weather").startswith("No Arduino IDE window") and keys == []

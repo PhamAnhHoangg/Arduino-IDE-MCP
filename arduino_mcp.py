@@ -936,7 +936,7 @@ def _check_sketch(sketch_path: str = "", code: str = "", fqbn: str = "",
                 and os.environ.get("ARDUINO_MCP_IDE_VERIFY", "1") != "0"):
             # show it in the IDE too: Verify there now finds the new libraries and compiles in view
             try:
-                report += "\nIN ARDUINO IDE: " + _press_in_ide("r", sk.ino.stem)
+                report += "\nIN ARDUINO IDE: " + _menu_in_ide("verify", sk.ino.stem)
             except Exception as e:
                 _step(f"could not press Verify in Arduino IDE: {e}")
         src = sk.ino.read_text(encoding="utf-8", errors="replace")
@@ -1214,6 +1214,48 @@ def _press_in_ide(keys: str, title_hint: str) -> str:
     return f"Pressed Ctrl+{keys.upper()} in '{title}'."
 
 
+MENU_ITEM = {"verify": "Verify/Compile", "upload": "Upload"}
+_COMTYPES_TRIED = {"pip": False}
+
+
+def _run_menu(args: list[str]):
+    return subprocess.run([sys.executable, str(Path(__file__).with_name("ide_menu.py")), *args],
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def _menu_in_ide(action: str, title_hint: str) -> str:
+    """Windows: click Sketch > Verify/Compile or Sketch > Upload in the open Arduino IDE, through
+    the IDE's own menu (UI Automation, no typing), so the user watches the menu open and the click
+    happen. Runs ide_menu.py as a child process. Falls back to the keyboard shortcut only when the
+    menu can't be used (comtypes missing, IDE not in English...)."""
+    keys = "r" if action == "verify" else "u"
+    if not sys.platform.startswith("win"):
+        return "Pressing IDE buttons is only supported on Windows for now."
+    item = MENU_ITEM[action]
+    try:
+        r = _run_menu([title_hint, item])
+        if r.returncode == 3 and not _COMTYPES_TRIED["pip"]:
+            _COMTYPES_TRIED["pip"] = True
+            _step("installing comtypes (needed to click IDE menus)")
+            subprocess.run([sys.executable, "-m", "pip", "install", "-q", "comtypes>=1.4"],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=180,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            r = _run_menu([title_hint, item])
+        lines = [l.strip() for l in (r.stdout or "").splitlines() if l.strip()]
+    except Exception as e:  # noqa: BLE001
+        r, lines = None, [f"RESULT stopped: {e}"]
+    for l in lines:
+        _step("IDE menu: " + l.removeprefix("RESULT "))
+    last = lines[-1].removeprefix("RESULT ") if lines else "stopped: no output"
+    if r is not None and r.returncode == 0 and last.startswith("clicked"):
+        return "Clicked " + last.removeprefix("clicked: ") + " (through the IDE menu)."
+    if "no Arduino IDE window" in last:
+        return "No Arduino IDE window found. Open the sketch first (ide open)."
+    _step(f"menu click not possible ({last}); using the shortcut Ctrl+{keys.upper()} instead")
+    return _press_in_ide(keys, title_hint)
+
+
 def type_in_ide(code: str, sketch_path: str = "", lines_per_step: int = 1,
                 delay: float = 0.05) -> str:
     """Windows: put `code` into the sketch's open Arduino IDE editor where the
@@ -1288,13 +1330,13 @@ def type_in_ide(code: str, sketch_path: str = "", lines_per_step: int = 1,
 
 
 def ide_button(action: str = "verify", sketch_name: str = "") -> str:
-    """Windows: press Verify (Ctrl+R) or Upload (Ctrl+U) in the open Arduino
-    IDE so the user sees it run there. Uses the IDE's selected board/port.
+    """Windows: click Sketch > Verify/Compile or Sketch > Upload in the open
+    Arduino IDE menu so the user sees it run there. Uses the IDE's selected board/port.
     Can't read the IDE result: confirm with check_sketch or serial."""
     a = action.lower().strip()
     if a not in ("verify", "upload"):
         return "action must be 'verify' or 'upload'."
-    return _press_in_ide("r" if a == "verify" else "u", sketch_name) + (
+    return _menu_in_ide(a, sketch_name) + (
         "\nArduino IDE ignores sketch.yaml: if it says 'No board selected', the user must pick "
         "the board once in the IDE's board dropdown (it remembers it). Or use test_on_board.")
 
