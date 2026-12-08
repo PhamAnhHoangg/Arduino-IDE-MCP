@@ -480,6 +480,7 @@ def _compile(sk: "Sketch", fqbn: str, _auto: int = 6, _got: tuple = ()) -> tuple
                     _step(f"{name} doesn't contain {h}.h, removing it again")
                     _exec(["lib", "uninstall", name], 120)
         if len(got) > len(_got):   # the compiler stops at the first missing header: go round again
+            _ide_verify_now()   # before our own compile, so the user doesn't wait for it
             return _compile(sk, fqbn, _auto - 1, tuple(got))
     if _got:
         parts.insert(0, f"INSTALLED MISSING LIBRARIES: {', '.join(_got)}")
@@ -615,7 +616,17 @@ def _attach(sketch_dir: Path, fqbn: str = "", port: str = "") -> None:
         _exec(["board", "attach", *args, str(sketch_dir)], 60)
 
 
-_IDE_VIEW = {"hint": ""}   # set while check_sketch has the sketch open in the IDE (Windows)
+_IDE_VIEW = {"hint": "", "clicked": ""}   # set while check_sketch has the sketch open in the IDE (Windows)
+
+
+def _ide_verify_now():
+    """Right after a library install: click Verify in the IDE, so it compiles in view."""
+    if (_IDE_VIEW["hint"] and sys.platform.startswith("win")
+            and os.environ.get("ARDUINO_MCP_IDE_VERIFY", "1") != "0"):
+        try:
+            _IDE_VIEW["clicked"] = _menu_in_ide("verify", _IDE_VIEW["hint"])
+        except Exception as e:
+            _step(f"could not press Verify in Arduino IDE: {e}")
 
 
 def _ide_library(name: str):
@@ -943,17 +954,13 @@ def _check_sketch(sketch_path: str = "", code: str = "", fqbn: str = "",
         _IDE_VIEW["hint"] = sk.ino.stem if (show_in_ide and ide and "DID NOT OPEN" not in ide
                                             and "Could not" not in ide and "Not opened" not in ide) or \
             (show_in_ide and str(sk.ino) in _OPENED) else ""
+        _IDE_VIEW["clicked"] = ""
         try:
             ok, report = _compile(sk, fqbn)
         finally:
             _IDE_VIEW["hint"] = ""
-        if (ok and show_in_ide and "INSTALLED MISSING LIBRARIES" in report and sys.platform.startswith("win")
-                and os.environ.get("ARDUINO_MCP_IDE_VERIFY", "1") != "0"):
-            # show it in the IDE too: Verify there now finds the new libraries and compiles in view
-            try:
-                report += "\nIN ARDUINO IDE: " + _menu_in_ide("verify", sk.ino.stem)
-            except Exception as e:
-                _step(f"could not press Verify in Arduino IDE: {e}")
+        if _IDE_VIEW["clicked"]:
+            report += "\nIN ARDUINO IDE: " + _IDE_VIEW["clicked"]
         src = sk.ino.read_text(encoding="utf-8", errors="replace")
         notes = _static_checks(src, fqbn) + pins.check_pins(src, fqbn)
         spec_file = sk.src_dir / "wiring.json"
@@ -1278,7 +1285,7 @@ def _menu_in_ide(action: str, title_hint: str) -> str:
 
 
 def type_in_ide(code: str, sketch_path: str = "", lines_per_step: int = 1,
-                delay: float = 0.05, by: str = "word") -> str:
+                delay: float = 0.12, by: str = "word", _retry: bool = True) -> str:
     """Windows: put `code` into the sketch's open Arduino IDE editor where the
     user can watch it appear word by word (by="line": line by line), then save
     (Ctrl+S) and check the saved file matches. Keys go ONLY to that IDE window; it stops if the user
@@ -1299,6 +1306,8 @@ def type_in_ide(code: str, sketch_path: str = "", lines_per_step: int = 1,
         if not w:
             _open_in_ide(sk.ino, force=True)
             w = _find_ide(name, wait=20)
+            if w:
+                time.sleep(5)   # the window shows before the editor is ready: early words get lost
         if not w:
             return f"No Arduino IDE window for '{name}' appeared. Open {sk.ino} in the IDE and retry."
         hwnd, title = w
@@ -1320,6 +1329,7 @@ def type_in_ide(code: str, sketch_path: str = "", lines_per_step: int = 1,
             parts = re.findall(r"\s*\S+\s*|\s+", block) if by == "word" else [block]
             parts = parts or [block]
             chunks += [(p, 0) for p in parts[:-1]] + [(parts[-1], len(lines[i:i + step]))]
+        delay = max(0.05, min(delay, 60 / max(1, len(chunks))))   # long code: aim for about a minute
         for chunk, n_lines in chunks:
             if not chunk:
                 continue
@@ -1332,7 +1342,7 @@ def type_in_ide(code: str, sketch_path: str = "", lines_per_step: int = 1,
             _set_clipboard(chunk)
             _chord(0x11, ord("V"))  # paste is literal: no auto-indent / auto-close brackets
             done += n_lines
-            time.sleep(max(0.0, delay))
+            time.sleep(delay)
         _step(f"typed {done} lines into '{title}'")
         time.sleep(0.2)
         _chord(0x11, ord("S"))
@@ -1347,6 +1357,9 @@ def type_in_ide(code: str, sketch_path: str = "", lines_per_step: int = 1,
         if _norm(on_disk) == _norm(code):
             return f"TYPED OK: {done} lines in '{title}', saved, file matches."
         _step("saved file did NOT match the code")
+        if _retry and user32.GetForegroundWindow() == hwnd:
+            _step("typing it once more")
+            return type_in_ide(code, sketch_path, lines_per_step, delay, by, _retry=False)
         diff = next((f"line {n + 1}: IDE has {a!r}, expected {b!r}"
                      for n, (a, b) in enumerate(zip(_norm(on_disk).split("\n"), _norm(code).split("\n")))
                      if a != b), "different length")

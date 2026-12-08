@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.11
+- The IDE's Verify is clicked as soon as the missing libraries are installed, before Claude's own
+  check compile, so the click comes after about 10 s instead of about 20 s (tested on a real PC).
+- `ide type`: waits 5 s for a newly opened IDE window to be ready (early words were lost), types
+  a little slower so you can follow it (long code takes about a minute at most), and types once
+  more if the saved file doesn't match.
+
 ## 0.12.10
 - Faster library auto-install: every #include the known-libraries table covers is installed in
   one go, without a Library Manager search, so the IDE's Verify click comes sooner (2 compiles

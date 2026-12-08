@@ -113,3 +113,32 @@ def test_type_goes_word_by_word(monkeypatch, tmp_path):
     assert out.startswith("TYPED OK"), out
     assert "".join(pasted) == code
     assert pasted[:3] == ["void ", "setup() ", "{\n"] and "  Serial.begin(9600);\n" in pasted
+
+
+def test_verify_is_clicked_before_our_own_compile(monkeypatch, tmp_path):
+    import arduino_mcp as m
+    d = tmp_path / "demo"
+    d.mkdir()
+    ino = d / "demo.ino"
+    ino.write_text("#include <DHT.h>\nvoid setup() {}\nvoid loop() {}\n")
+    order, installed = [], []
+
+    def fake_exec(args, timeout=0, **kw):
+        if args[0] == "compile":
+            order.append("compile")
+            return (0, "") if installed else (1, f"{ino}:1:10: fatal error: DHT.h: No such file or directory")
+        if args[:2] == ["lib", "install"]:
+            order.append("install")
+            installed.append(args[2])
+        return 0, "{}"
+    monkeypatch.setattr(m, "_exec", fake_exec)
+    monkeypatch.setattr(m, "_installed_libs", lambda: {})
+    import libfinder
+    monkeypatch.setattr(libfinder, "installed_for", lambda h, inst: bool(installed))
+    monkeypatch.setattr(m, "sys", types.SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(m, "_menu_in_ide", lambda a, hint: order.append("click " + hint) or "Clicked")
+    monkeypatch.setitem(m._IDE_VIEW, "hint", "demo")
+    monkeypatch.setitem(m._IDE_VIEW, "clicked", "")
+    m._compile(m.Sketch(str(ino)), "arduino:avr:mega")
+    assert order == ["compile", "install", "click demo", "compile"]
+    assert m._IDE_VIEW["clicked"] == "Clicked"
