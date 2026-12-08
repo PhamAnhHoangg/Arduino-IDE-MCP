@@ -50,3 +50,39 @@ def test_out_of_memory_is_not_a_code_error():
     msg = m._oom_reply("x\nfatal error: runtime: out of memory")
     assert msg.startswith("PC OUT OF MEMORY") and "not a problem in the code" in msg
     assert m._OOM.search("[WinError 1455] The paging file is too small for this operation to complete")
+
+
+def _win_ide(monkeypatch, tmp_path, windows):
+    """Pretend to be Windows; windows = what _find_ide returns on each call."""
+    import os
+    import types
+    import arduino_mcp as m
+    calls = {"start": 0}
+    monkeypatch.setattr(m, "sys", types.SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(os, "startfile", lambda p: calls.__setitem__("start", calls["start"] + 1), raising=False)
+    seq = list(windows)
+    monkeypatch.setattr(m, "_find_ide", lambda hint="", wait=0: seq.pop(0) if seq else None)
+    monkeypatch.setattr(m, "_focus", lambda h: True)
+    monkeypatch.setattr(m, "_free_ram_gb", lambda: 0.4)
+    m._OPENED.clear()
+    d = tmp_path / "blink"
+    d.mkdir()
+    (d / "blink.ino").write_text("void setup(){} void loop(){}")
+    return m, d / "blink.ino", calls
+
+
+def test_ide_open_waits_for_the_window(monkeypatch, tmp_path):
+    m, ino, calls = _win_ide(monkeypatch, tmp_path, [None, (1, "blink | Arduino IDE 2.3.11")])
+    assert m._open_in_ide(ino).startswith("Opened in Arduino IDE") and calls["start"] == 1
+
+
+def test_ide_open_reuses_the_open_window(monkeypatch, tmp_path):
+    m, ino, calls = _win_ide(monkeypatch, tmp_path, [(1, "blink | Arduino IDE 2.3.11")])
+    assert m._open_in_ide(ino).startswith("Already open") and calls["start"] == 0
+
+
+def test_ide_open_says_when_it_did_not_open_and_retries(monkeypatch, tmp_path):
+    m, ino, calls = _win_ide(monkeypatch, tmp_path, [None, None, None, (1, "blink | Arduino IDE 2.3.11")])
+    out = m._open_in_ide(ino)
+    assert out.startswith("ARDUINO IDE DID NOT OPEN") and "0.4 GB RAM free" in out and "low on memory" in out
+    assert m._open_in_ide(ino).startswith("Opened in Arduino IDE") and calls["start"] == 2   # tried again

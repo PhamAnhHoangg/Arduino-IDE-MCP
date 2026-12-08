@@ -574,6 +574,26 @@ def _attach(sketch_dir: Path, fqbn: str = "", port: str = "") -> None:
         _exec(["board", "attach", *args, str(sketch_dir)], 60)
 
 
+IDE_OPEN_WAIT = float(os.environ.get("ARDUINO_MCP_IDE_WAIT", "30"))
+
+
+def _free_ram_gb() -> float | None:
+    """Free physical memory in GB (Windows), or None."""
+    try:
+        import ctypes
+
+        class MS(ctypes.Structure):
+            _fields_ = [("len", ctypes.c_ulong), ("load", ctypes.c_ulong), ("total", ctypes.c_ulonglong),
+                        ("avail", ctypes.c_ulonglong), ("tpage", ctypes.c_ulonglong), ("apage", ctypes.c_ulonglong),
+                        ("tvirt", ctypes.c_ulonglong), ("avirt", ctypes.c_ulonglong), ("ext", ctypes.c_ulonglong)]
+        s = MS()
+        s.len = ctypes.sizeof(MS)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s))
+        return s.avail / 2**30
+    except Exception:
+        return None
+
+
 def _open_in_ide(ino: Path, force: bool = False, fqbn: str = "") -> str:
     """Show the sketch in the Arduino IDE, once per sketch (later changes are
     written to the same file, and the IDE reloads it). Returns a status line."""
@@ -590,20 +610,52 @@ def _open_in_ide(ino: Path, force: bool = False, fqbn: str = "") -> str:
             _attach(ino.parent, fqbn)  # for arduino-cli; Arduino IDE 2.3 ignores it
     except Exception:
         pass
+    win = sys.platform.startswith("win")
+    if win:
+        try:
+            have = _find_ide(ino.stem)
+        except Exception:
+            have = None
+        if have:   # already open: don't start a second window (each one costs ~300 MB)
+            _OPENED.add(str(ino))
+            try:
+                _focus(have[0])
+            except Exception:
+                pass
+            _step(f"{ino.name} already open in Arduino IDE, brought it to the front")
+            return f"Already open in Arduino IDE: {ino}"
     try:
-        if sys.platform.startswith("win"):
+        if win:
             os.startfile(str(ino))  # opens with the app .ino files are linked to (Arduino IDE)
         elif sys.platform == "darwin":
             subprocess.Popen(["open", "-a", "Arduino IDE", str(ino)], stdin=subprocess.DEVNULL)
         else:
             subprocess.Popen(["xdg-open", str(ino)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception as e:
-        _OPENED.add(str(ino))  # don't retry on every call
+        if not win:
+            _OPENED.add(str(ino))  # no IDE on this machine: don't retry on every call
         _step(f"FAILED to open in Arduino IDE: {e}")
         return f"Could not open Arduino IDE automatically ({e}). Open this file yourself: {ino}"
-    _OPENED.add(str(ino))
-    _step(f"asked Windows/the OS to open {ino} in Arduino IDE")
-    return f"Sent to Arduino IDE (it can take a few seconds to show): {ino}"
+    if not win:
+        _OPENED.add(str(ino))
+        _step(f"asked the OS to open {ino} in Arduino IDE")
+        return f"Sent to Arduino IDE (it can take a few seconds to show): {ino}"
+    try:
+        shown = _find_ide(ino.stem, wait=IDE_OPEN_WAIT)
+    except Exception:
+        shown = None
+    if shown:
+        _OPENED.add(str(ino))
+        _step(f"opened {ino.name} in Arduino IDE")
+        return f"Opened in Arduino IDE: {ino}"
+    ram = _free_ram_gb()
+    _step(f"Arduino IDE showed no '{ino.stem}' window after {IDE_OPEN_WAIT:.0f}s")
+    return (f"ARDUINO IDE DID NOT OPEN: no '{ino.stem}' window after {IDE_OPEN_WAIT:.0f} s"
+            + (f" (only {ram:.1f} GB RAM free)" if ram is not None else "") + ". "
+            + ("The PC is low on memory: close big programs (games, VR, Docker) and try again. "
+               if ram is not None and ram < 1.5 else
+               "If an empty Arduino IDE window is stuck, close it and try again. ")
+            + f"The compile/upload still works without the IDE. File: {ino}")
 
 
 # ================================================================ tools

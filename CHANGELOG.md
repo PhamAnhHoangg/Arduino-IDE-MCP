@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.4
+- Opening a sketch in Arduino IDE (Windows) now waits up to 30 s for its window and says
+  `Opened` only when it really shows. If it never shows, it says `ARDUINO IDE DID NOT OPEN` with
+  the free memory and what to do, and tries again next time instead of giving up.
+- If the sketch is already open in Arduino IDE, that window is brought to the front instead of
+  opening a second copy.
+
 ## 0.12.3
 - When the PC runs out of memory (Windows "paging file is too small"), the tools now say
   `PC OUT OF MEMORY` and what to close, instead of `COMPILE FAILED`, which looked like a code bug.
