@@ -170,19 +170,23 @@ For any other board, tell Claude ("use an Uno") or change the default in
   **Arduino IDE 2.3 does not read that file** (tested), so for the IDE's own
   buttons pick the board once in the IDE's dropdown; it remembers it.
 - **`ide type`** writes the code into the sketch file word by word, and the
-  open Arduino IDE reloads it each time, so you watch the code appear. It never
-  presses keys, uses the clipboard or takes the window focus, so you can keep
-  typing in another window and nothing lands in the code. (`how="keys"` is the
-  old way: paste into the IDE editor, which needs the IDE in front.)
-- **`ide verify` / `ide upload`** open the IDE's **Sketch** menu and click
-  **Verify/Compile** or **Upload**, so you see the menu open and the click
-  happen (Windows UI Automation through `comtypes`, installed on first use; no
-  keys, no mouse, and the IDE is not brought to the front). When `check_sketch` has just installed missing libraries, it clicks
-  Sketch > Verify/Compile the same way. If the menu can't be used (IDE not in
-  English) it says so and presses nothing (`ARDUINO_MCP_IDE_KEYS=1` brings back
-  the Ctrl+R / Ctrl+U fallback). Library installs themselves run through arduino-cli: the
-  IDE's Install button can't be reached safely. The IDE's result can't be read
-  either, so Claude confirms with a normal check afterwards.
+  open Arduino IDE reloads it each time, so you watch the code appear. Only the
+  changed part is rewritten. It never presses keys or uses the mouse or clipboard,
+  so you can keep working in another window. If you edit that same sketch
+  meanwhile, it stops instead of writing over your text.
+- **`ide verify`** (also used after `check_sketch` installs missing libraries)
+  sends a click only to the IDE window's Verify button. Your cursor doesn't move
+  and the window you are in stays in front. The IDE's build files show whether it
+  started compiling; the result itself can't be read, so Claude confirms with a
+  normal check.
+- **`ide upload`** clicks **Sketch > Upload** in the IDE's menu (UI Automation
+  through `comtypes`), which **does bring the IDE to the front**. `test_on_board`
+  uploads without the IDE.
+- **Pages** (wiring steps, parts guide, plots, Falstad) open in the browser only
+  the first time. After that the file is just updated: reload its tab when you
+  want to look. `ARDUINO_MCP_OPEN_PAGES=0` never opens them.
+- **Opening a sketch** that isn't open yet starts a new IDE window. If it takes
+  the focus, the focus goes back to your window right away.
 - **Why not computer use?** Each screenshot step costs roughly 1,000 to 1,500
   tokens and a few seconds, so a compile, fix and upload loop would take minutes
   and tens of thousands of tokens. Arduino IDE 2 has no official API. So the real

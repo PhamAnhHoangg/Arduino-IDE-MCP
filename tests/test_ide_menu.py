@@ -85,37 +85,60 @@ def test_unclear_click_never_presses_the_shortcut_too(monkeypatch):
     assert out.startswith("Not sure the IDE menu click happened") and keys == []   # no double upload
 
 
-def test_type_goes_word_by_word(monkeypatch, tmp_path):
+def _live(monkeypatch, tmp_path, text=""):
+    """A sketch that is open in the IDE; returns every version of the file the IDE would show."""
     import arduino_mcp as m
-    d = tmp_path / "demo"
-    d.mkdir()
-    ino = d / "demo.ino"
-    ino.write_text("")
-    pasted, clip = [], {"v": None}
+    ino = tmp_path / "demo" / "demo.ino"
+    ino.parent.mkdir()
+    ino.write_text(text)
+    seen = []
     monkeypatch.setattr(m, "sys", types.SimpleNamespace(platform="win32"))
     monkeypatch.setattr(m, "_find_ide", lambda hint="", wait=0: (7, "demo | Arduino IDE 2.3.11"))
-    monkeypatch.setattr(m, "_focus", lambda h: True)
-    monkeypatch.setattr(m, "_click_editor", lambda h: None)
-    monkeypatch.setattr(m, "_get_clipboard", lambda: "mine")
-    monkeypatch.setattr(m, "_set_clipboard", lambda t: clip.__setitem__("v", t) or True)
-    monkeypatch.setattr(m, "_win", lambda: (None, None, types.SimpleNamespace(GetForegroundWindow=lambda: 7)))
-    monkeypatch.setattr(m.time, "sleep", lambda s: None)
+    monkeypatch.setattr(m.time, "sleep", lambda s: seen.append(ino.read_text()))
 
-    def chord(*vk):
-        if vk == (0x11, ord("V")):
-            pasted.append(clip["v"])
-        elif vk == (0x11, ord("S")):
-            import os
-            ino.write_text("".join(pasted))
-            os.utime(ino, (1e9 + 5, 1e9 + 5))
-    monkeypatch.setattr(m, "_chord", chord)
-    import os
-    os.utime(ino, (1e9, 1e9))
-    code = "void setup() {\n  Serial.begin(9600);\n}\n"
-    out = m.type_in_ide(code, sketch_path=str(ino), how="keys")
+    def never(*a, **k):
+        raise AssertionError("typing must not use focus or keys")
+    monkeypatch.setattr(m, "_focus", never)
+    monkeypatch.setattr(m, "_chord", never)
+    return m, ino, seen
+
+
+CODE = "void setup() {\n  Serial.begin(9600);\n}\nvoid loop() {\n  delay(500);\n}\n"
+
+
+def test_type_goes_word_by_word_without_keys_or_focus(monkeypatch, tmp_path):
+    m, ino, seen = _live(monkeypatch, tmp_path)
+    out = m.type_in_ide(CODE, sketch_path=str(ino))
     assert out.startswith("TYPED OK"), out
-    assert "".join(pasted) == code
-    assert pasted[:3] == ["void ", "setup() ", "{\n"] and "  Serial.begin(9600);\n" in pasted
+    assert ino.read_text() == CODE
+    assert seen[:3] == ["void", "void setup()", "void setup() {"]
+
+
+def test_a_fix_only_rewrites_the_changed_part(monkeypatch, tmp_path):
+    m, ino, seen = _live(monkeypatch, tmp_path, CODE)
+    new = CODE.replace("delay(500)", "delay(250)")
+    m.Sketch(str(ino), new)
+    assert ino.read_text() == new and seen == [new]   # one step, nothing was cleared
+
+
+def test_delete_and_repeat_and_long_code(monkeypatch, tmp_path):
+    m, ino, seen = _live(monkeypatch, tmp_path, "a a a b\n")
+    for new in ("a a b\n", "a a a a b\n", "b\n", "x " * 5000 + "\n"):
+        m._write_live(ino, new)
+        assert ino.read_text() == new
+    assert len(seen) < 160   # 5000 words still take about 20 s
+
+
+def test_typing_stops_when_the_user_edits_the_sketch(monkeypatch, tmp_path):
+    m, ino, seen = _live(monkeypatch, tmp_path)
+
+    def user_types(s):
+        seen.append(1)
+        if len(seen) == 3:
+            ino.write_text(ino.read_text() + " my own words")
+    monkeypatch.setattr(m.time, "sleep", user_types)
+    out = m.type_in_ide(CODE, sketch_path=str(ino))
+    assert out.startswith("STOPPED") and ino.read_text().endswith(" my own words")
 
 
 def test_verify_is_clicked_before_our_own_compile(monkeypatch, tmp_path):
@@ -139,7 +162,7 @@ def test_verify_is_clicked_before_our_own_compile(monkeypatch, tmp_path):
     import libfinder
     monkeypatch.setattr(libfinder, "installed_for", lambda h, inst: bool(installed))
     monkeypatch.setattr(m, "sys", types.SimpleNamespace(platform="win32"))
-    monkeypatch.setattr(m, "_menu_in_ide", lambda a, hint: order.append("click " + hint) or "Clicked")
+    monkeypatch.setattr(m, "_verify_in_background", lambda hint: order.append("click " + hint) or "Clicked")
     monkeypatch.setitem(m._IDE_VIEW, "hint", "demo")
     monkeypatch.setitem(m._IDE_VIEW, "clicked", "")
     m._compile(m.Sketch(str(ino)), "arduino:avr:mega")
@@ -147,21 +170,28 @@ def test_verify_is_clicked_before_our_own_compile(monkeypatch, tmp_path):
     assert m._IDE_VIEW["clicked"] == "Clicked"
 
 
-def test_type_by_file_never_touches_keys_or_focus(monkeypatch, tmp_path):
+def test_no_background_click_when_the_ide_is_zoomed_out(monkeypatch, tmp_path):
+    import json
     import arduino_mcp as m
-    d = tmp_path / "demo"
-    d.mkdir()
-    ino = d / "demo.ino"
-    ino.write_text("")
-    seen, keys = [], []
-    monkeypatch.setattr(m, "sys", types.SimpleNamespace(platform="win32"))
-    monkeypatch.setattr(m, "_find_ide", lambda hint="", wait=0: (7, "demo | Arduino IDE 2.3.11"))
-    monkeypatch.setattr(m, "_focus", lambda h: keys.append("focus"))
-    monkeypatch.setattr(m, "_chord", lambda *vk: keys.append(vk))
-    monkeypatch.setattr(m, "_set_clipboard", lambda t: keys.append("clip"))
-    monkeypatch.setattr(m.time, "sleep", lambda s: seen.append(ino.read_text()))
-    code = "void setup() {\n  Serial.begin(9600);\n}\n"
-    out = m.type_in_ide(code, sketch_path=str(ino))
-    assert out.startswith("WRITTEN OK"), out
-    assert keys == [] and ino.read_text() == code
-    assert seen[:3] == ["void ", "void setup() ", "void setup() {\n  "]    # grows word by word
+    (tmp_path / ".arduinoIDE").mkdir()
+    (tmp_path / ".arduinoIDE" / "settings.json").write_text(json.dumps({"arduino.window.zoomLevel": -2}))
+    monkeypatch.setattr(m.Path, "home", classmethod(lambda cls: tmp_path))
+    assert m._ide_zoom() == -2
+    monkeypatch.setattr(m, "_win", lambda: (_ for _ in ()).throw(AssertionError("must not touch the window")))
+    out = m._verify_in_background("demo")
+    assert "not pressed" in out and "zoomed out" in out
+
+
+def test_pages_open_only_the_first_time(monkeypatch, tmp_path):
+    import webbrowser
+    import arduino_mcp as m
+    opened = []
+    monkeypatch.setattr(webbrowser, "open", lambda u: opened.append(u))
+    monkeypatch.setattr(m, "_PAGES_SEEN", tmp_path / "seen.json")
+    page = tmp_path / "face_fan_wiring_steps.html"
+    page.write_text("x")
+    assert m._open_page(page) is True
+    assert m._open_page(page) is False and m._open_page(page) is False
+    assert len(opened) == 1                      # one tab, not one per call
+    monkeypatch.setenv("ARDUINO_MCP_OPEN_PAGES", "0")
+    assert m._open_page(tmp_path / "other.html") is False and len(opened) == 1

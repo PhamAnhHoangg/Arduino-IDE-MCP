@@ -227,8 +227,7 @@ class Sketch:
             p.parent.mkdir(parents=True, exist_ok=True)
             old = p.read_text(encoding="utf-8", errors="replace") if p.exists() else None
             if old != code:
-                p.write_text(code, encoding="utf-8")
-                _step(f"wrote {len(code.splitlines())} lines to {p}")
+                _write_live(p, code)
             sketch_path = str(p)
         if not sketch_path:
             raise ValueError("Give sketch_path (a .ino file or folder) or code.")
@@ -624,7 +623,7 @@ def _ide_verify_now():
     if (_IDE_VIEW["hint"] and sys.platform.startswith("win")
             and os.environ.get("ARDUINO_MCP_IDE_VERIFY", "1") != "0"):
         try:
-            _IDE_VIEW["clicked"] = _menu_in_ide("verify", _IDE_VIEW["hint"])
+            _IDE_VIEW["clicked"] = _verify_in_background(_IDE_VIEW["hint"])
         except Exception as e:
             _step(f"could not press Verify in Arduino IDE: {e}")
 
@@ -675,6 +674,59 @@ def _free_ram_gb() -> float | None:
         return None
 
 
+class _KeepFocus:
+    """Windows: while this is active, Arduino IDE can't pull the keyboard away from the window the
+    user is in. Locks the front window (Windows lifts the lock itself when the user clicks or presses
+    Alt, so they can always switch) and hands the focus back if a new IDE window gets it anyway.
+    Sends no key, click or mouse movement."""
+
+    def __enter__(self):
+        self.on = False
+        try:
+            self.ctypes, self.wt, self.u = _win()
+            self.u.GetForegroundWindow.restype = self.wt.HWND
+            self.mine, self.before = self.u.GetForegroundWindow(), {h for h, _ in _ide_windows()}
+            if self.mine:
+                self._allow()
+                self.u.LockSetForegroundWindow(1)
+                self.on = True
+                import threading
+                threading.Thread(target=self._watch, daemon=True).start()
+        except Exception:
+            pass
+        return self
+
+    def _allow(self):
+        """An empty input event: moves and presses nothing, but lets this process set the front window."""
+        c = self.ctypes
+
+        class Mouse(c.Structure):
+            _fields_ = [("dx", c.c_long), ("dy", c.c_long), ("data", c.c_ulong), ("flags", c.c_ulong),
+                        ("time", c.c_ulong), ("extra", c.c_size_t)]
+
+        class Input(c.Structure):
+            _fields_ = [("type", c.c_ulong), ("mi", Mouse)]
+        i = Input(0, Mouse())
+        self.u.SendInput(1, c.byref(i), c.sizeof(Input))
+
+    def _watch(self):
+        first = 0.0
+        while self.on and (not first or time.time() < first + 2):   # later it is the user who switched
+            now = self.u.GetForegroundWindow()
+            if now and now != self.mine and now not in self.before and now in {h for h, _ in _ide_windows()}:
+                first = first or time.time()
+                self.u.LockSetForegroundWindow(2)
+                self._allow()
+                self.u.SetForegroundWindow(self.wt.HWND(self.mine))
+                self.u.LockSetForegroundWindow(1)
+            time.sleep(0.02)
+
+    def __exit__(self, *_):
+        if self.on:
+            self.on = False
+            self.u.LockSetForegroundWindow(2)
+
+
 def _open_in_ide(ino: Path, force: bool = False, fqbn: str = "") -> str:
     """Show the sketch in the Arduino IDE, once per sketch (later changes are
     written to the same file, and the IDE reloads it). Returns a status line."""
@@ -699,8 +751,12 @@ def _open_in_ide(ino: Path, force: bool = False, fqbn: str = "") -> str:
             have = None
         if have:   # already open: don't start a second window (each one costs ~300 MB)
             _OPENED.add(str(ino))
-            # not brought to the front: the user may be typing in another window
-            _step(f"{ino.name} already open in Arduino IDE (left where it is, focus not taken)")
+            if force:
+                try:
+                    _focus(have[0])
+                except Exception:
+                    pass
+            _step(f"{ino.name} already open in Arduino IDE")
             return f"Already open in Arduino IDE: {ino}"
     try:
         if win:
@@ -947,7 +1003,8 @@ def _check_sketch(sketch_path: str = "", code: str = "", fqbn: str = "",
     sk = Sketch(sketch_path, code)
     try:
         _, fqbn = _resolve("", fqbn, sk.dir if not sk.tmp else None, need_port=False)
-        ide = _open_in_ide(sk.ino, fqbn=fqbn) if show_in_ide else ""
+        with _KeepFocus():
+            ide = _open_in_ide(sk.ino, fqbn=fqbn) if show_in_ide else ""
         _IDE_VIEW["hint"] = sk.ino.stem if (show_in_ide and ide and "DID NOT OPEN" not in ide
                                             and "Could not" not in ide and "Not opened" not in ide) or \
             (show_in_ide and str(sk.ino) in _OPENED) else ""
@@ -1011,7 +1068,8 @@ def _test_on_board(port: str = "", sketch_path: str = "", code: str = "", fqbn: 
     if upload:
         try:
             if show_in_ide:
-                ide = _open_in_ide(sk.ino, fqbn=board)
+                with _KeepFocus():
+                    ide = _open_in_ide(sk.ino, fqbn=board)
                 if ide:
                     head.append(ide)
             ok, rep = _compile(sk, board)
@@ -1194,23 +1252,6 @@ def _get_clipboard() -> str | None:
         user32.CloseClipboard()
 
 
-def _click_editor(hwnd: int):
-    """Click once inside the code editor area of THAT window (top-middle of
-    the window, below the toolbar), so keystrokes go to the editor."""
-    ctypes, wintypes, user32 = _win()
-    r = wintypes.RECT()
-    user32.GetWindowRect(hwnd, ctypes.byref(r))
-    x = r.left + int((r.right - r.left) * 0.55)
-    y = r.top + int((r.bottom - r.top) * 0.30)
-    old = wintypes.POINT()
-    user32.GetCursorPos(ctypes.byref(old))
-    user32.SetCursorPos(x, y)
-    user32.mouse_event(0x0002, 0, 0, 0, 0)  # left down
-    user32.mouse_event(0x0004, 0, 0, 0, 0)  # left up
-    time.sleep(0.15)
-    user32.SetCursorPos(old.x, old.y)
-
-
 def _norm(t: str) -> str:
     return "\n".join(l.rstrip() for l in t.replace("\r\n", "\n").strip().split("\n"))
 
@@ -1284,140 +1325,158 @@ def _menu_in_ide(action: str, title_hint: str) -> str:
             f"windows weren't touched. The check above is still the real result.")
 
 
-def _write_in_view(sk: "Sketch", code: str, delay: float, by: str) -> str:
-    """Grow the sketch file on disk word by word; the open IDE reloads it each time, so the
-    user watches the code appear. No keys, no clipboard, no window focus: the user can keep
-    typing elsewhere and nothing lands in the code."""
-    text = code.replace("\r\n", "\n")
-    parts = re.findall(r"\s*\S+\s*|\s+", text) if by == "word" else re.findall(r"[^\n]*\n|[^\n]+$", text)
-    parts = [p for p in parts if p] or [text]
-    delay = max(0.15, min(delay, 45 / max(1, len(parts))))   # visible, at most ~45 s in all
-    done = ""
-    for p in parts:
-        done += p
-        sk.ino.write_text(done, encoding="utf-8", newline="\n")
-        time.sleep(delay)
-    sk.ino.write_text(text, encoding="utf-8", newline="\n")
-    _step(f"wrote {len(parts)} pieces into {sk.ino.name} on disk; the IDE showed each one (no keys sent)")
-    ok = _norm(sk.ino.read_text(encoding="utf-8", errors="replace")) == _norm(text)
-    return (f"WRITTEN OK: {text.count(chr(10)) + 1} lines appeared in the IDE piece by piece, file matches. "
-            "Your keyboard, mouse and window focus weren't used." if ok else "WRITE MISMATCH: the file differs; retry.")
+LIVE_MAX_SECONDS = 20   # long code appears several words at a time, so it never takes longer
 
 
-def type_in_ide(code: str, sketch_path: str = "", lines_per_step: int = 1,
-                delay: float = 0.12, by: str = "word", _retry: bool = True, how: str = "file") -> str:
-    """Put `code` into the sketch so the user watches it appear in the open Arduino IDE word by
-    word (by="line": line by line). how="file" (default): grows the file on disk and the IDE
-    reloads it; no keys, no focus, safe while the user works in other windows. how="keys"
-    (Windows, old way): pastes into the IDE editor, needs the IDE in front."""
-    if how != "keys":
-        if not sketch_path:
-            sketch_path = str(SCRATCH / "mcp_sketch" / "mcp_sketch.ino")
-        p = Path(sketch_path)
-        ino = p / (p.name + ".ino") if p.suffix != ".ino" else p
-        ino.parent.mkdir(parents=True, exist_ok=True)
-        if not ino.exists():
-            ino.write_text("", encoding="utf-8")
-        sk = Sketch(str(ino))
-        try:
-            if sys.platform.startswith("win") and not _find_ide(sk.ino.stem):
-                opened = _open_in_ide(sk.ino)
-                if _find_ide(sk.ino.stem):
-                    time.sleep(3)   # let the editor load before the text starts growing
-                else:
-                    _step("IDE window not found: writing the file anyway")
-                    _step(opened)
-            return _write_in_view(sk, code, delay, by)
-        finally:
-            sk.cleanup()
+def _write_live(ino: Path, code: str, gap: float = 0.15) -> None:
+    """Write `code` to the sketch file. If the sketch is open in Arduino IDE (Windows), write it a few
+    words at a time: the IDE reloads the file, so the user sees the code appear. No keys, mouse,
+    clipboard or focus, so the user can keep working elsewhere. Only the changed part is rewritten."""
+    old = ino.read_text(encoding="utf-8", errors="replace") if ino.exists() else ""
+    code = code.replace("\r\n", "\n")
+    try:
+        live = sys.platform.startswith("win") and bool(_find_ide(ino.stem))
+    except Exception:
+        live = False
+    if live:
+        short = min(len(old), len(code))
+        a = next((i for i in range(short) if old[i] != code[i]), short)          # same start
+        z = next((i for i in range(short - a) if old[-1 - i] != code[-1 - i]), short - a)   # same end
+        tail = code[len(code) - z:]
+        words = re.findall(r"\s*\S+|\s+$", code[a:len(code) - z])
+        n = max(1, -(-len(words) * gap // LIVE_MAX_SECONDS))   # words per step
+        n, shown, last = int(n), code[:a], old
+        for i in range(0, len(words), n):
+            now = ino.read_text(encoding="utf-8", errors="replace") if ino.exists() else ""
+            if _norm(now) != _norm(last):   # never write over what the user types in this sketch
+                _step(f"STOPPED writing {ino.name}: it was edited meanwhile")
+                raise RuntimeError(f"STOPPED: {ino.name} was edited by someone else while the code was being "
+                                   f"written, so the rest was not written. Read the file and ask the user "
+                                   f"before writing it again.")
+            shown += "".join(words[i:i + n])
+            last = shown + tail
+            ino.write_text(last, encoding="utf-8")
+            time.sleep(gap)
+        if last == code:
+            _step(f"wrote {len(words)} changed words to {ino.name}, shown live in Arduino IDE")
+            return
+    ino.write_text(code, encoding="utf-8")
+    _step(f"wrote {len(code.splitlines())} lines to {ino}")
+
+
+def type_in_ide(code: str, sketch_path: str = "") -> str:
+    """Windows: show `code` appearing word by word in the sketch's Arduino IDE window (opened if
+    needed), through the file, so the user's cursor and keyboard are never used.
+    sketch_path: the sketch (default: the mcp_sketch scratch)."""
     if not sys.platform.startswith("win"):
         return "type_in_ide only works on Windows. Use check_sketch(code=...) instead."
-    if not sketch_path:
-        scratch = SCRATCH / "mcp_sketch" / "mcp_sketch.ino"
-        if not scratch.exists():
-            scratch.parent.mkdir(parents=True, exist_ok=True)
-            scratch.write_text("", encoding="utf-8")
-        sketch_path = str(scratch)
-    sk = Sketch(sketch_path)  # does NOT write the code: the IDE will
+    if not code.strip():
+        return "Nothing to type: pass the complete code."
+    p = Path(sketch_path).expanduser().resolve() if sketch_path else SCRATCH / "mcp_sketch" / "mcp_sketch.ino"
+    if p.suffix != ".ino":
+        p = p / f"{p.name}.ino"
+    if not p.exists():
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("", encoding="utf-8")
+    if not _find_ide(p.stem):
+        with _KeepFocus():
+            msg = _open_in_ide(p)
+            if _find_ide(p.stem):
+                time.sleep(3)   # the window shows before the editor does
+        if not _find_ide(p.stem):
+            return msg + "\nNothing was typed."
     try:
-        before = sk.ino.stat().st_mtime
-        name = sk.ino.stem
-        w = _find_ide(name)
-        if not w:
-            _open_in_ide(sk.ino, force=True)
-            w = _find_ide(name, wait=20)
-            if w:
-                time.sleep(5)   # the window shows before the editor is ready: early words get lost
-        if not w:
-            return f"No Arduino IDE window for '{name}' appeared. Open {sk.ino} in the IDE and retry."
-        hwnd, title = w
-        if not _focus(hwnd):
-            return f"Couldn't bring '{title}' to the front, so nothing was typed. Click it and retry."
-        saved_clip = _get_clipboard()
-        _click_editor(hwnd)
-        _chord(0x11, ord("A"))  # select all
-        time.sleep(0.1)
-        _chord(0x2E)  # Delete
-        _step(f"cleared editor in '{title}'")
-        lines = code.replace("\r\n", "\n").split("\n")
-        step = max(1, lines_per_step)
-        done = 0
-        _, _, user32 = _win()
-        chunks = []   # (text, lines it finishes)
-        for i in range(0, len(lines), step):
-            block = "\n".join(lines[i:i + step]) + ("\n" if i + step < len(lines) else "")
-            parts = re.findall(r"\s*\S+\s*|\s+", block) if by == "word" else [block]
-            parts = parts or [block]
-            chunks += [(p, 0) for p in parts[:-1]] + [(parts[-1], len(lines[i:i + step]))]
-        delay = max(0.05, min(delay, 60 / max(1, len(chunks))))   # long code: aim for about a minute
-        for chunk, n_lines in chunks:
-            if not chunk:
-                continue
-            if user32.GetForegroundWindow() != hwnd:
-                _step(f"STOPPED after {done} lines: IDE window lost focus")
-                if saved_clip is not None:
-                    _set_clipboard(saved_clip)
-                return (f"STOPPED after {done}/{len(lines)} lines because the IDE window lost focus "
-                        f"(nothing was typed anywhere else). Ask the user not to click away, then retry.")
-            _set_clipboard(chunk)
-            _chord(0x11, ord("V"))  # paste is literal: no auto-indent / auto-close brackets
-            done += n_lines
-            time.sleep(delay)
-        _step(f"typed {done} lines into '{title}'")
+        _write_live(p, code)
+    except RuntimeError as e:
+        return str(e)
+    if _norm(p.read_text(encoding="utf-8", errors="replace")) != _norm(code):
+        return f"MISMATCH: {p.name} changed right after it was written. Read the file and ask the user."
+    return f"TYPED OK: {len(code.splitlines())} lines in {p.name}, file matches."
+
+
+def _ide_build_time(name: str) -> float:
+    """When Arduino IDE last wrote build files for the sketch `name` (0: never)."""
+    root = Path(os.environ.get("LOCALAPPDATA", "")) / "arduino" / "sketches"
+    times = [0.0]
+    for pat in (f"*/{name}.ino.*", f"*/sketch/{name}.ino.*"):
+        for f in root.glob(pat):
+            try:
+                times.append(f.stat().st_mtime)
+            except OSError:   # being replaced right now
+                pass
+    return max(times)
+
+
+def _ide_zoom() -> float:
+    """Arduino IDE 2 zoom level from its settings file (0 = normal, below 0 = zoomed out)."""
+    try:
+        data = json.loads((Path.home() / ".arduinoIDE" / "settings.json").read_text(encoding="utf-8"))
+    except Exception:
+        return 0.0
+    vals = [data.get(k) for k in ("arduino.window.zoomLevel", "window.zoomLevel")]
+    try:
+        return min([float(v) for v in vals if isinstance(v, (int, float))] or [0.0])
+    except Exception:
+        return 0.0
+
+
+def _verify_in_background(title_hint: str = "") -> str:
+    """Windows: press the round Verify button of the sketch's Arduino IDE window with a click message
+    sent only to that window. The real cursor, the keyboard and the front window are not touched.
+    The IDE's build files tell whether it started; if not, nothing else is pressed."""
+    # first button of the toolbar, at a fixed spot. Upload is 36 px further right: when the IDE is
+    # zoomed out the spot could land on Upload, so refuse then.
+    zoom = _ide_zoom()
+    if zoom < 0:
+        _step(f"Verify not pressed: Arduino IDE is zoomed out (zoom level {zoom})")
+        return ("Verify was not pressed: the Arduino IDE is zoomed out, and the click could hit Upload. "
+                "Set File > Preferences > Interface scale back to 100% and try again.")
+    w = _find_ide(title_hint)
+    if not w:
+        return "No Arduino IDE window found. Open the sketch first (ide open)."
+    ctypes, wintypes, user32 = _win()
+    hwnd, title = w
+    page = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(h, _):
+        buf = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(wintypes.HWND(h), buf, 64)
+        if buf.value == "Chrome_RenderWidgetHostHWND":
+            page.append(h)
+        return True
+    user32.EnumChildWindows(wintypes.HWND(hwnd), each, 0)
+    if not page:
+        return "Verify was not pressed: the Arduino IDE window has no page yet. Try again in a few seconds."
+    if user32.IsIconic(wintypes.HWND(hwnd)):
+        user32.ShowWindow(wintypes.HWND(hwnd), 4)   # show it again without making it the active window
+        time.sleep(0.5)
+    scale = (user32.GetDpiForWindow(wintypes.HWND(hwnd)) or 96) / 96
+    pos = (int(20 * scale) << 16) | int(26 * scale)
+    name, start = title.split(" |")[0], time.time()
+    with _KeepFocus():   # a click makes the IDE ask for the focus
+        for msg, keys in ((0x200, 0), (0x201, 1), (0x202, 0)):   # move, left down, left up
+            user32.PostMessageW(wintypes.HWND(page[0]), msg, keys, pos)
+            time.sleep(0.1)
+        time.sleep(0.4)
+    while time.time() < start + 8:
+        if _ide_build_time(name) > start:
+            _step(f"pressed Verify in '{title}' in the background; the IDE is compiling")
+            return f"Pressed Verify in '{title}' in the background; the IDE started compiling."
         time.sleep(0.2)
-        _chord(0x11, ord("S"))
-        _step("pressed Ctrl+S")
-        if saved_clip is not None:
-            _set_clipboard(saved_clip)
-        time.sleep(1.5)
-        on_disk = sk.ino.read_text(encoding="utf-8", errors="replace")
-        if sk.ino.stat().st_mtime == before:
-            return ("NOT SAVED: the IDE didn't save the file, so the typing probably went to another "
-                    "part of the IDE. Nothing was typed outside the IDE. Retry, or use check_sketch(code=...).")
-        if _norm(on_disk) == _norm(code):
-            return f"TYPED OK: {done} lines in '{title}', saved, file matches."
-        _step("saved file did NOT match the code")
-        if _retry and user32.GetForegroundWindow() == hwnd:
-            _step("typing it once more")
-            return type_in_ide(code, sketch_path, lines_per_step, delay, by, _retry=False)
-        diff = next((f"line {n + 1}: IDE has {a!r}, expected {b!r}"
-                     for n, (a, b) in enumerate(zip(_norm(on_disk).split("\n"), _norm(code).split("\n")))
-                     if a != b), "different length")
-        return ("TYPED BUT MISMATCH: the saved file differs from the code (" + diff + "). "
-                "The click may have missed the editor. Fix: check_sketch(code=..., sketch_path=...) "
-                "writes the file directly and the IDE reloads it.")
-    finally:
-        sk.cleanup()
+    _step(f"pressed Verify in '{title}', but saw no compile start")
+    return (f"Sent a click to Verify in '{title}', but the IDE didn't start compiling within 8 s "
+            f"(busy, or a message is open in it?). Nothing else was pressed.")
 
 
 def ide_button(action: str = "verify", sketch_name: str = "") -> str:
-    """Windows: click Sketch > Verify/Compile or Sketch > Upload in the open
-    Arduino IDE menu so the user sees it run there. Uses the IDE's selected board/port.
+    """Windows: press Verify (in the background) or click Sketch > Upload (brings the
+    IDE to the front) in the open Arduino IDE so the user sees it run there. Uses the IDE's selected board/port.
     Can't read the IDE result: confirm with check_sketch or serial."""
     a = action.lower().strip()
     if a not in ("verify", "upload"):
         return "action must be 'verify' or 'upload'."
-    return _menu_in_ide(a, sketch_name) + (
+    return (_verify_in_background(sketch_name) if a == "verify" else _menu_in_ide(a, sketch_name)) + (
         "\nIt can't read the IDE's result: confirm with check_sketch or serial. If the IDE fails with "
         "'No board selected', pick the board once in the IDE's board dropdown (it remembers it).")
 
@@ -1823,6 +1882,39 @@ Shop, project and CAD links are searches, not checked prices or stock.</p>
 </main></body></html>"""
 
 
+
+_PAGES_SEEN = SCRATCH / "opened_pages.json"
+
+
+def _open_page(target, suffix: str = "") -> bool:
+    """Open a page in the browser only the FIRST time for that file (remembered across sessions),
+    so tabs don't keep popping up over the user's work. Later calls just rewrite the file: the
+    tab that is already open shows the new version when it is reloaded.
+    ARDUINO_MCP_OPEN_PAGES=0: never open pages, only give the path."""
+    key = str(target)
+    if os.environ.get("ARDUINO_MCP_OPEN_PAGES", "1") == "0":
+        _step(f"page ready (not opened): {key}")
+        return False
+    try:
+        seen = set(json.loads(_PAGES_SEEN.read_text(encoding="utf-8")))
+    except Exception:
+        seen = set()
+    if key in seen:
+        _step(f"page updated, not opened again (reload its tab): {key}")
+        return False
+    try:
+        import webbrowser
+        url = target.as_uri() if isinstance(target, Path) else key
+        webbrowser.open(url + suffix)
+        seen.add(key)
+        _PAGES_SEEN.parent.mkdir(parents=True, exist_ok=True)
+        _PAGES_SEEN.write_text(json.dumps(sorted(seen)[-500:]), encoding="utf-8")
+        _step(f"opened {key} in the browser (only this first time)")
+        return True
+    except Exception:
+        return False
+
+
 def _write_guide(sk: "Sketch", fqbn: str) -> str:
     plan = _plan(sk.ino.read_text(encoding="utf-8", errors="replace"), fqbn)
     out = sk.src_dir / f"{sk.ino.stem}_parts.html"
@@ -1830,9 +1922,7 @@ def _write_guide(sk: "Sketch", fqbn: str) -> str:
     (sk.src_dir / f"{sk.ino.stem}_schematic.svg").write_text(_schematic_svg(sk.ino.stem, plan), encoding="utf-8")
     _step(f"wrote {out}")
     try:
-        import webbrowser
-        webbrowser.open(out.as_uri())
-        _step("opened it in the browser")
+        _open_page(out)
     except Exception:
         pass
     return f"PARTS PAGE: {out} + {sk.ino.stem}_schematic.svg ({len(plan['parts'])} parts, {len(plan['tools'])} tools, {len(plan['links'])} connections)"
@@ -1899,9 +1989,7 @@ def wiring_steps(steps: list[dict], parts: list[dict] = [], board: str = "mega",
         except Exception:
             pass
     try:
-        import webbrowser
-        webbrowser.open(out.as_uri())
-        _step("opened it in the browser")
+        _open_page(out)
     except Exception:
         pass
     return f"WIRING STEPS: {out} ({len(steps)} steps, {sum(len(s.get('wires', [])) for s in steps)} wires)"
@@ -1956,9 +2044,9 @@ def library(name: str = "", filter: str = "", search: str = "", lock: str = "", 
 
 @tool
 def ide(action: str, code: str = "", sketch_path: str = "") -> str:
-    """Arduino IDE window (Windows), for the user to watch. action: open | type (put code
-    in the sketch word by word as the user watches; no keys or focus used, verify file) | verify | upload
-    (click Sketch > Verify/Compile or Upload in the IDE menu; can't read result)."""
+    """Arduino IDE window (Windows), for the user to watch. action: open | type (the
+    code appears word by word; call it ONCE, with the finished code) | verify | upload (can't read
+    result). type and verify run in the background; upload brings the IDE to the front."""
     a = action.lower().strip()
     if a == "open":
         try:  # save the board that is plugged in (if exactly one kind), never a guess
@@ -2107,11 +2195,7 @@ def log(seconds: float = 10, port: str = "", baud: int = 115200, send: str = "",
         page = csv_path.with_suffix(".html")
         page.write_text(sl.plot_html(stem, cols, rows), encoding="utf-8")
         out.append(f"PLOT: {page}")
-        try:
-            import webbrowser
-            webbrowser.open(page.as_uri())
-        except Exception:
-            pass
+        _open_page(page)
     return "\n".join(out)
 
 
@@ -2261,12 +2345,7 @@ def plot(action: str = "start", port: str = "", baud: int = 115200, seconds: flo
         time.sleep(min(seconds, 600))
         return _plot_summary(p.stop(), f"PLOT {port}")
     _PLOTTERS[port] = p
-    try:
-        import webbrowser
-        webbrowser.open(p.url)
-        _step(f"opened {p.url}")
-    except Exception:
-        pass
+    _open_page(p.url)
     return (f"LIVE PLOT: {p.url} (reading {port} @ {baud}). It holds the port: call plot action=stop to "
             f"save it (upload/test_on_board stop it for you).")
 
@@ -2357,12 +2436,7 @@ def falstad(sketch_path: str = "", wiring: str = "", circuit: list[dict] = [], p
     page.write_text(_falstad_page(stem, res), encoding="utf-8")
     _step(f"wrote {txt.name} + {page.name}")
     if open_page:
-        try:
-            import webbrowser
-            webbrowser.open(page.as_uri() + "#open")   # page jumps to falstad.com (long links break on Windows)
-            _step("opened it on falstad.com")
-        except Exception:
-            pass
+        _open_page(page, "#open")   # page jumps to falstad.com (long links break on Windows)
     notes = "".join(f"\n- {n}" for n in res.notes)
     return (f"FALSTAD: {res.parts} parts -> {txt}\nPage with the link: {page}\n"
             f"Link ({len(res.url)} chars): {res.url if len(res.url) < 600 else 'in the page above'}"

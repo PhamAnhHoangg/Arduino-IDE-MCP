@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.12.13
+- Pages (wiring steps, parts guide, plots, Falstad) open in the browser only the first time; later
+  runs just update the file, so tabs stop piling up and popping over your work. Reload the tab to
+  see the new version. `ARDUINO_MCP_OPEN_PAGES=0` never opens pages.
+- Verify is pressed in the background: a click sent only to the IDE window's Verify button, so the
+  IDE doesn't come to the front and your cursor doesn't move. Not pressed when the IDE is zoomed out
+  (the click could hit Upload).
+- `ide type` and `check_sketch(code=...)` on an open sketch rewrite only the changed words, and stop
+  if you edit that sketch meanwhile. A new IDE window that grabs the focus hands it straight back.
+- `ide upload` still uses the Sketch menu and brings the IDE to the front; use `test_on_board`.
+
 ## 0.12.12
 - Nothing takes your keyboard or window focus any more, so you can keep working in other windows
   while Claude works in the Arduino IDE:
