@@ -95,7 +95,9 @@ def fake_cli(tmp: Path) -> dict:
         exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{py}" "$@"\n')
         exe.chmod(0o755)
     return {"ARDUINO_CLI": str(exe), "FAKE_STATE": str(tmp / "state.json"),
-            "FAKE_UPLOADED": str(tmp / "uploaded.ino"), "FAKE_DATA": str(tmp / "data")}
+            "FAKE_UPLOADED": str(tmp / "uploaded.ino"), "FAKE_DATA": str(tmp / "data"),
+            # CI has no Arduino IDE: don't wait 30 s for its window on every call
+            "ARDUINO_MCP_IDE_WAIT": "0"}
 
 
 class FakeBoard:
