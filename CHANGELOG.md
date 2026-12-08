@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.1
+- `check_sketch` and `test_on_board` now install missing libraries by themselves: paste a sketch
+  from anywhere, and every `#include` the Library Manager knows is installed and the sketch is
+  compiled again. Only a library it can't identify for sure still asks you. Turn it off with
+  `ARDUINO_MCP_AUTO_LIBS=0`.
+
 ## 0.12.0
 - New tool `falstad`: builds your circuit for the Falstad simulator (falstad.com/circuit) and
   opens it, so you watch the current flow. From the project's `wiring.json` / Wokwi

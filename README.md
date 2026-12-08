@@ -352,7 +352,7 @@ only as an assist tool in the README's Credits.
 
 | Tool | What it does |
 |---|---|
-| `check_sketch` | Compile + clear errors + extra checks. No board needed. `guide=True` also opens a parts page (see below). |
+| `check_sketch` | Compile + clear errors + extra checks. Installs missing libraries by itself. No board needed. `guide=True` also opens a parts page (see below). |
 | `test_on_board` | Write, compile, upload, Serial test, PASS/FAIL in one call. Board and port auto-detected. |
 | `serial` | Send a line and/or read Serial output. |
 | `library` | Real functions of an installed library, search the Library Manager (versions, headers), `find` what a sketch needs, `lock` exact versions in `sketch.yaml`. |

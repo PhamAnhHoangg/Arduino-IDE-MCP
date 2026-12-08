@@ -378,7 +378,7 @@ def _port_hint(out: str, port: str) -> str:
     return "hint: check the port, close other programs using it, or double-tap reset."
 
 
-def _compile(sk: "Sketch", fqbn: str) -> tuple[bool, str]:
+def _compile(sk: "Sketch", fqbn: str, _auto: int = 6, _got: tuple = ()) -> tuple[bool, str]:
     sk.build.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     cmd = ["compile", "--fqbn", fqbn, "--warnings", "all", "--build-path", str(sk.build), str(sk.dir)]
@@ -400,8 +400,25 @@ def _compile(sk: "Sketch", fqbn: str) -> tuple[bool, str]:
         parts.append(_fmt(errors[:8], "ERROR"))
     if warnings:
         parts.append(_fmt(warnings[:5], "WARNING"))
-    missing = re.findall(r"([\w.-]+)\.h: No such file or directory", out)
-    for h in sorted(set(missing))[:2]:
+    missing = sorted(set(re.findall(r"([\w.-]+)\.h: No such file or directory", out)))
+    if missing and _auto and os.environ.get("ARDUINO_MCP_AUTO_LIBS", "1") != "0":
+        # Code from elsewhere: install the libraries it needs by itself, then compile again.
+        import libfinder as lf
+        own = {f.stem for f in sk.src_dir.iterdir() if f.suffix in (".h", ".hpp")}
+        got = list(_got)
+        for h in missing[:5]:
+            if h in own:
+                continue
+            m = lf.best_match(h, _lib_search(h))
+            if m:
+                _step(f"{h}.h missing, installing library {m['name']}")
+                if _exec(["lib", "install", m["name"]], 600)[0] == 0:
+                    got.append(f"{m['name']} (for {h}.h)")
+        if len(got) > len(_got):   # the compiler stops at the first missing header: go round again
+            return _compile(sk, fqbn, _auto - 1, tuple(got))
+    if _got:
+        parts.insert(0, f"INSTALLED MISSING LIBRARIES: {', '.join(_got)}")
+    for h in missing[:2]:
         _, names = _exec(["lib", "search", h, "--names"], 120)
         cands = re.findall(r'^Name: "([^"]+)"', names, re.M)[:5]
         exact = [c for c in cands if c.replace(" ", "").lower() == h.lower()]
