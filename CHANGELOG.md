@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.0
+- New tool `falstad`: builds your circuit for the Falstad simulator (falstad.com/circuit) and
+  opens it, so you watch the current flow. From the project's `wiring.json` / Wokwi
+  `diagram.json` plus the sketch's pin states (HIGH, LOW, PWM, servo pulses), or from a simple
+  parts list for circuits without a board. Writes a `.txt` to import and a page with the link.
+
 ## 0.11.1
 - Fix: on Windows, tools that run arduino-cli (`library find`, `size`, ...) could hang forever,
   because the child process inherited the MCP server's input pipe. They now get no stdin.

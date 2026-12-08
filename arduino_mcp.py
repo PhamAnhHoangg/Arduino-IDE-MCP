@@ -2027,6 +2027,83 @@ def pin_check(sketch_path: str = "", code: str = "", wiring: str = "", fqbn: str
 
 
 @tool
+def falstad(sketch_path: str = "", wiring: str = "", circuit: list[dict] = [], pins: dict = {},
+            title: str = "", open_page: bool = True) -> str:
+    """Electronics view: build the circuit for the Falstad simulator (falstad.com/circuit) and open
+    it, so you watch current flow as moving dots. From the project's wiring.json / Wokwi diagram.json
+    (sketch_path or wiring; pin states read from the sketch, pins={'10':'pwm:180','8':'low'} overrides),
+    or a parts list circuit=[{type,a,b,value}] where a/b are net names ('GND' = ground), types
+    resistor capacitor inductor led diode switch button lamp motor battery ac square pin wire.
+    Writes NAME_falstad.txt (File > Import From Text) and NAME_falstad.html with the link."""
+    import falstad as fz
+    if circuit:
+        res = fz.from_list(list(circuit), title or "Circuit")
+        folder, stem = (Path(sketch_path).expanduser() if sketch_path else SCRATCH), (title or "circuit")
+        if folder.suffix == ".ino":
+            folder = folder.parent
+    else:
+        if not sketch_path and not wiring:
+            raise ValueError("Give sketch_path (project folder with wiring.json) or wiring, or a circuit list.")
+        src, folder = "", None
+        if sketch_path:
+            sk = Sketch(sketch_path)
+            try:
+                src = sk.ino.read_text(encoding="utf-8", errors="replace")
+                spec, spec_name = _wiring_for(sk, wiring)
+                folder = sk.src_dir
+            finally:
+                sk.cleanup()
+        else:
+            wp = Path(wiring).expanduser()
+            wp = wp / "wiring.json" if wp.is_dir() else wp
+            data = json.loads(wp.read_text(encoding="utf-8"))
+            import wokwi
+            spec, spec_name, folder = (wokwi.to_spec(data) if "connections" in data else data), wp.name, wp.parent
+        if not spec:
+            raise FileNotFoundError("No wiring.json or diagram.json found. Make one with `project` new, "
+                                    "or pass circuit=[...] instead.")
+        res = fz.from_wiring(spec, src, dict(pins), title)
+        stem = title or spec.get("title") or folder.name
+        _step(f"read {spec_name}")
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = re.sub(r"\W+", "_", stem).strip("_").lower() or "circuit"
+    txt = folder / f"{stem}_falstad.txt"
+    txt.write_text(res.text, encoding="utf-8")
+    page = folder / f"{stem}_falstad.html"
+    page.write_text(_falstad_page(stem, res), encoding="utf-8")
+    _step(f"wrote {txt.name} + {page.name}")
+    if open_page:
+        try:
+            import webbrowser
+            webbrowser.open(page.as_uri() + "#open")   # page jumps to falstad.com (long links break on Windows)
+            _step("opened it on falstad.com")
+        except Exception:
+            pass
+    notes = "".join(f"\n- {n}" for n in res.notes)
+    return (f"FALSTAD: {res.parts} parts -> {txt}\nPage with the link: {page}\n"
+            f"Link ({len(res.url)} chars): {res.url if len(res.url) < 600 else 'in the page above'}"
+            + (f"\nSimplified:{notes}" if notes else ""))
+
+
+def _falstad_page(stem: str, res) -> str:
+    import html as h
+    notes = "".join(f"<li>{h.escape(n)}</li>" for n in res.notes)
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>{h.escape(stem)} in Falstad</title>
+<style>body{{font:16px system-ui,sans-serif;max-width:860px;margin:30px auto;padding:0 16px;background:#10161d;color:#e8eef3}}
+a.b{{display:inline-block;background:#00acc1;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:700}}
+pre{{background:#0b0f14;padding:12px;border-radius:8px;overflow:auto;font-size:13px}}li{{margin:4px 0}}</style></head><body>
+<h1>{h.escape(stem)}: current flow</h1>
+<p><a class="b" href="{h.escape(res.url)}" target="_blank">Open in the Falstad simulator</a></p>
+<p>The yellow dots are the current. Green = higher voltage, grey = 0 V. Click a part to change its value;
+drag the <b>Current Speed</b> slider if the dots are too slow.</p>
+{f"<h3>What was simplified</h3><ul>{notes}</ul>" if notes else ""}
+<h3>Circuit text</h3><p>Or in Falstad: File &gt; Import From Text, then paste this.</p>
+<pre>{h.escape(res.text)}</pre>
+<script>if (location.hash === "#open") {{ history.replaceState(null, "", location.pathname); location.href = {json.dumps(res.url)}; }}</script>
+</body></html>"""
+
+
+@tool
 def simulate(sketch_path: str = "", code: str = "", diagram: str = "", expect: list[str] = [],
              fail_on: list[str] = [], seconds: float = 10, fqbn: str = "") -> str:
     """Run the sketch in a Wokwi simulation before uploading (needs wokwi-cli + WOKWI_CLI_TOKEN;

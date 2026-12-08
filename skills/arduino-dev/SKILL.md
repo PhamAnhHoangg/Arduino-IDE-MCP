@@ -22,3 +22,4 @@ Use the `arduino` tools. Be brief: report results, don't repeat tool output.
 15. Before uploading a new sketch: `pin_check`; if the folder has a Wokwi diagram.json, `simulate` first (it says if wokwi-cli is missing; then go on).
 16. Board not working / first time setup: `selftest`. Watching values change: `plot` start, and `plot` stop when done. Sketch near full or crashing: `size`.
 17. Missing library or a new sketch from elsewhere: `library` find=<sketch> (install=True to install). Servo end stops or motor that hums: `calibrate` sweep, then save; warn the user first (it replaces the sketch and moves the part).
+18. "Show the current flow", circuit / electrical engineering questions, or "why doesn't it get power": `falstad` with the project folder (or circuit=[...] for a circuit without a board). Say in one line what was simplified.

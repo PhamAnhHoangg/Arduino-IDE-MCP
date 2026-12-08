@@ -220,6 +220,22 @@ For any other board, tell Claude ("use an Uno") or change the default in
   **`library lock=<sketch>`** pins the versions in `libraries.lock` and as a `pinned` profile in
   `sketch.yaml`, so `arduino-cli compile --profile pinned` builds with exactly those versions.
 
+### Watch the current flow (Falstad)
+
+- **`falstad`** turns your project into a circuit for the [Falstad circuit simulator](https://www.falstad.com/circuit/)
+  and opens it, so you can watch the current move as yellow dots, see which wires are at 5 V,
+  and click any part to change its value. It reads the project's `wiring.json` (or a Wokwi
+  `diagram.json`) and the sketch: a pin set `HIGH` becomes a 5 V source, `analogWrite` becomes a
+  490 Hz PWM wave, a `Servo` pin becomes 50 Hz pulses. `pins={"10": "pwm:180", "8": "low"}`
+  overrides them. The L293D is drawn as outputs that follow their enable and input pins, a servo
+  as the current it pulls, and a chip Falstad can't model is listed as left out.
+- For electrical engineering circuits without a board, give a parts list instead:
+  `circuit=[{"type": "battery", "a": "VCC", "value": 9}, {"type": "resistor", "a": "VCC", "b": "L", "value": "470"}, {"type": "led", "a": "L", "b": "GND"}]`.
+  Ends with the same name are joined, `GND` is ground. Types: resistor, capacitor, inductor,
+  led, diode, switch, button, lamp, motor, battery, ac, square, pin, wire.
+- It writes `NAME_falstad.txt` (Falstad: File > Import From Text) and `NAME_falstad.html` with
+  an "Open in the Falstad simulator" button.
+
 ### Projects, ROS 2, code index and snippets
 
 `project` starts a project folder and checks pins, power and ground; `ros2` bridges the board to ROS 2 over USB and finds parts that aren't answering; `explain` indexes and explains the code; `snippets` saves code to reuse; `log` records Serial to CSV.
@@ -355,6 +371,7 @@ only as an assist tool in the README's Credits.
 | `calibrate` | Find a servo's safe min/max angle (or a motor's start duty) and write them into the sketch. |
 | `size` | Flash and RAM per sketch, biggest functions and variables, warning near the limit. |
 | `selftest` | Board detected? Core installed? Does it answer over Serial? |
+| `falstad` | Open the circuit in the Falstad simulator and watch the current flow (from `wiring.json` or a parts list). |
 
 ## Example prompts
 
@@ -485,7 +502,9 @@ Optional environment variables, added with `-e` in `claude mcp add`
 <summary><b>What is tested (early version)</b></summary>
 
 **Tested** (Linux, Python `mcp` 1.x, through a real MCP client):
-- The server starts and all 19 tools load.
+- The server starts and all 20 tools load.
+- `falstad`: the face fan wiring and an LED circuit loaded on falstad.com in a real browser; the
+  simulator ran them (LED 15 mA from 9 V through 470 ohm, fan motor spinning from the L293D's PWM output).
 - v0.11 tools with a **real arduino-cli 1.1.1 and a real AVR compiler** (Linux): `size`
   (real flash/RAM and biggest symbols for the face fan and face tracker sketches),
   `pin_check` and `simulate`'s diagram check on real project diagrams, `library find`/`lock`,

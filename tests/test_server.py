@@ -9,7 +9,7 @@ from mcp.client.stdio import stdio_client
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = {"check_sketch", "wiring_steps", "test_on_board", "serial", "boards", "install", "library", "ide",
          "snippets", "ros2", "log", "project", "explain",
-         "plot", "pin_check", "simulate", "size", "selftest", "calibrate"}
+         "plot", "pin_check", "simulate", "size", "selftest", "calibrate", "falstad"}
 
 
 async def _session(fn):
