@@ -3,6 +3,28 @@
 ## 0.12.14
 - Pages don't open by themselves at all (0.12.13 still opened each one once). See below.
 
+### Issue being fixed: Claude took over the screen while you worked elsewhere
+Reported 2026-12-08 while watching the plugin work in Arduino IDE:
+- Browser tabs kept popping up (many "Face Fan" wiring tabs), even while working in another tab.
+  Cause: one of the plugin's own tests opened the page in the real browser on every test run, and
+  the tools opened a new tab on every run. Fixed in 0.12.13 / 0.12.14.
+- The code was select-all, deleted and typed again 4 to 5 times, and new Arduino IDE windows
+  opened. Cause: repeated test runs, the retry when words went missing, and each new test sketch
+  getting its own IDE window. Fixed: the code is written into the file (only the changed words)
+  and the IDE shows it; one sketch per task.
+- The IDE and the Sketch menu took the keyboard focus, so words typed elsewhere could end up in
+  the code. Fixed: no keys, clipboard or focus are used for typing and Verify; a new IDE window
+  hands the focus straight back.
+- The setup took about 10 minutes for the weather and servo sketches, mostly test runs and fixes
+  in between. A full run now takes about 20 s plus any library download.
+
+Still open, to test next on a real PC:
+- 0.12.14 itself hasn't run in Arduino IDE yet (the parts were tried there before merging).
+- The background Verify click uses a fixed spot on the toolbar; only tested at 100% scaling.
+- Stopping when you edit the same sketch while Claude writes it has only an automatic test.
+- `ide upload` still uses the Sketch menu and brings the IDE to the front (use `test_on_board`).
+- A brand-new sketch still opens its own IDE window on screen.
+
 ## 0.12.13
 - Pages (wiring steps, parts guide, plots, Falstad) no longer open in the browser by themselves:
   the reply gives the link and you open it when you want. Later runs update the same file, so
