@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.16
+- Faster: code appears in the IDE about 2.5 times quicker (50 words in about 3 s instead of 11;
+  long code at most about 8 s), and writing starts 1 s after a new IDE window shows instead of 3.
+- Tested on a real PC (0.12.15): code appeared word by word, the IDE never came to the front, and
+  the "EPIPE" error loop is gone.
+
 ## 0.12.15
 - **Fix (important):** Arduino IDE could crash in a loop of "A JavaScript error occurred in the
   main process: EPIPE: broken pipe" dialogs that couldn't be closed. The plugin opened the IDE with

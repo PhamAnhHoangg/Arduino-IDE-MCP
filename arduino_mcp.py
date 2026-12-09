@@ -1335,10 +1335,10 @@ def _menu_in_ide(action: str, title_hint: str) -> str:
             f"windows weren't touched. The check above is still the real result.")
 
 
-LIVE_MAX_SECONDS = 20   # long code appears several words at a time, so it never takes longer
+LIVE_MAX_SECONDS = 8   # long code appears several words at a time, so it never takes longer
 
 
-def _write_live(ino: Path, code: str, gap: float = 0.15) -> None:
+def _write_live(ino: Path, code: str, gap: float = 0.06) -> None:
     """Write `code` to the sketch file. If the sketch is open in Arduino IDE (Windows), write it a few
     words at a time: the IDE reloads the file, so the user sees the code appear. No keys, mouse,
     clipboard or focus, so the user can keep working elsewhere. Only the changed part is rewritten."""
@@ -1392,7 +1392,7 @@ def type_in_ide(code: str, sketch_path: str = "") -> str:
         with _KeepFocus():
             msg = _open_in_ide(p)
             if _find_ide(p.stem):
-                time.sleep(3)   # the window shows before the editor does
+                time.sleep(1)   # the window shows just before the editor does
         if not _find_ide(p.stem):
             # don't leave an empty sketch behind: a later check would compile nothing
             p.write_text(code.replace("\r\n", "\n"), encoding="utf-8")
