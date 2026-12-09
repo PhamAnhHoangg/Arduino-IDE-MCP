@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.15
+- **Fix (important):** Arduino IDE could crash in a loop of "A JavaScript error occurred in the
+  main process: EPIPE: broken pipe" dialogs that couldn't be closed. The plugin opened the IDE with
+  `os.startfile`, so the IDE inherited the plugin's connection to Claude as its console; when
+  Claude restarted the plugin, every IDE log line failed. The IDE is now started through
+  `cmd /c start` with its console on NUL.
+- `ide type`: if the IDE window doesn't appear in time (low memory), the code is still written
+  to the file, so the following check doesn't compile an empty sketch.
+
 ## 0.12.14
 - Pages don't open by themselves at all (0.12.13 still opened each one once). See below.
 

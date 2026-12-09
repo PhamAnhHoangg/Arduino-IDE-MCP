@@ -727,6 +727,16 @@ class _KeepFocus:
             self.u.LockSetForegroundWindow(2)
 
 
+def _start_ide(ino: Path) -> None:
+    """Windows: open the .ino with its linked app (Arduino IDE) through `cmd /c start`, with every
+    std handle on NUL. os.startfile let the IDE inherit this server's stdout pipe (the MCP channel
+    to Claude): the IDE wrote its log into it and crashed with "EPIPE: broken pipe" once Claude
+    restarted the server."""
+    subprocess.Popen(["cmd", "/c", "start", "", str(ino)], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
+                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+
+
 def _open_in_ide(ino: Path, force: bool = False, fqbn: str = "") -> str:
     """Show the sketch in the Arduino IDE, once per sketch (later changes are
     written to the same file, and the IDE reloads it). Returns a status line."""
@@ -760,7 +770,7 @@ def _open_in_ide(ino: Path, force: bool = False, fqbn: str = "") -> str:
             return f"Already open in Arduino IDE: {ino}"
     try:
         if win:
-            os.startfile(str(ino))  # opens with the app .ino files are linked to (Arduino IDE)
+            _start_ide(ino)  # opens with the app .ino files are linked to (Arduino IDE)
         elif sys.platform == "darwin":
             subprocess.Popen(["open", "-a", "Arduino IDE", str(ino)], stdin=subprocess.DEVNULL)
         else:
@@ -1384,7 +1394,10 @@ def type_in_ide(code: str, sketch_path: str = "") -> str:
             if _find_ide(p.stem):
                 time.sleep(3)   # the window shows before the editor does
         if not _find_ide(p.stem):
-            return msg + "\nNothing was typed."
+            # don't leave an empty sketch behind: a later check would compile nothing
+            p.write_text(code.replace("\r\n", "\n"), encoding="utf-8")
+            _step(f"IDE window didn't appear; wrote {p.name} directly")
+            return msg + f"\nThe code was written to {p} directly, so the next check uses it."
     try:
         _write_live(p, code)
     except RuntimeError as e:

@@ -62,7 +62,7 @@ def _win_ide(monkeypatch, tmp_path, windows):
     import arduino_mcp as m
     calls = {"start": 0}
     monkeypatch.setattr(m, "sys", types.SimpleNamespace(platform="win32"))
-    monkeypatch.setattr(os, "startfile", lambda p: calls.__setitem__("start", calls["start"] + 1), raising=False)
+    monkeypatch.setattr(m, "_start_ide", lambda p: calls.__setitem__("start", calls["start"] + 1))
     seq = list(windows)
     monkeypatch.setattr(m, "_find_ide", lambda hint="", wait=0: seq.pop(0) if seq else None)
     monkeypatch.setattr(m, "_focus", lambda h: True)
@@ -127,3 +127,14 @@ def test_library_manager_typing_is_disabled(monkeypatch):
     m._ide_library("NewPing")
     assert keys == []                                   # disabled: it once typed into the sketch
     m._IDE_VIEW["hint"] = ""
+
+
+def test_ide_never_inherits_the_mcp_pipe(monkeypatch, tmp_path):
+    """The IDE crashed with EPIPE: it had inherited the server's stdout (the MCP channel)."""
+    import arduino_mcp as m
+    got = []
+    monkeypatch.setattr(m.subprocess, "Popen", lambda cmd, **kw: got.append((cmd, kw)))
+    m._start_ide(tmp_path / "a b" / "x.ino")
+    cmd, kw = got[0]
+    assert cmd[:4] == ["cmd", "/c", "start", ""] and cmd[4].endswith("x.ino")
+    assert all(kw[k] is m.subprocess.DEVNULL for k in ("stdin", "stdout", "stderr")) and kw["close_fds"]
