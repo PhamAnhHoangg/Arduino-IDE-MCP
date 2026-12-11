@@ -772,8 +772,9 @@ def _start_ide(ino: Path) -> None:
     std handle on NUL. os.startfile let the IDE inherit this server's stdout pipe (the MCP channel
     to Claude): the IDE wrote its log into it and crashed with "EPIPE: broken pipe" once Claude
     restarted the server."""
-    # /min: the new window starts minimized on the taskbar instead of jumping over the user's work
-    subprocess.Popen(["cmd", "/c", "start", "/min", "", str(ino)], stdin=subprocess.DEVNULL,
+    # no /min: the IDE ignores it, and a minimized IDE would hide the live code and skip Verify;
+    # _KeepFocus is what keeps the user's window in front
+    subprocess.Popen(["cmd", "/c", "start", "", str(ino)], stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
 

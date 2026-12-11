@@ -136,7 +136,7 @@ def test_ide_never_inherits_the_mcp_pipe(monkeypatch, tmp_path):
     monkeypatch.setattr(m.subprocess, "Popen", lambda cmd, **kw: got.append((cmd, kw)))
     m._start_ide(tmp_path / "a b" / "x.ino")
     cmd, kw = got[0]
-    assert cmd[:5] == ["cmd", "/c", "start", "/min", ""] and cmd[5].endswith("x.ino")   # minimized, no pop-up
+    assert cmd[:4] == ["cmd", "/c", "start", ""] and cmd[4].endswith("x.ino")
     assert all(kw[k] is m.subprocess.DEVNULL for k in ("stdin", "stdout", "stderr")) and kw["close_fds"]
 
 

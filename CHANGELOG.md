@@ -1,11 +1,16 @@
 # Changelog
 
+## 0.12.18
+- New IDE windows are no longer asked to start minimized: Arduino IDE ignores it, and a minimized
+  IDE would hide the code as it appears and skip Verify. Tested on a real PC (0.12.17): a
+  full-screen window stays full screen, and a new IDE window opens beside a normal window without
+  taking the focus.
+
 ## 0.12.17
 - Fix: the plugin could knock you out of a full-screen window (game, video, F11 browser, VR app).
   A newly opened Arduino IDE window grabbed the focus about 1 s after it appeared, just after the
   focus guard had stopped. Now:
   - No new IDE window is opened while you're in a full-screen window (the check still runs).
-  - A new IDE window starts minimized on the taskbar instead of jumping over your work.
   - The focus guard keeps working for 6 s after the window opens.
   - Verify is not pressed in a minimized IDE, so it is never restored over your work.
 - Tested on a real PC (0.12.16): libraries installed by themselves (DHT + NewPing in one go),
