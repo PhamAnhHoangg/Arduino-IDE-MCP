@@ -196,3 +196,27 @@ def test_pages_open_only_the_first_time(monkeypatch, tmp_path):
     assert m._open_page(page) is True
     assert m._open_page(page) is False and m._open_page(page) is False
     assert len(opened) == 1                      # one tab, not one per call
+
+
+def test_keep_focus_outlives_the_block(monkeypatch):
+    """A new IDE window grabs the focus ~1 s after it shows: the guard must still be on then."""
+    import time as _t
+    import arduino_mcp as m
+    fg = {"w": 1}
+    calls = []
+    u = types.SimpleNamespace(GetForegroundWindow=lambda: fg["w"], LockSetForegroundWindow=lambda x: calls.append(("lock", x)),
+                              SetForegroundWindow=lambda h: fg.__setitem__("w", 1), SendInput=lambda *a: 1)
+    u.GetForegroundWindow.restype = None
+    import ctypes
+    wt = types.SimpleNamespace(HWND=lambda h: h)
+    monkeypatch.setattr(m, "_win", lambda: (ctypes, wt, u))
+    monkeypatch.setattr(m, "_ide_windows", lambda: [(9, "x | Arduino IDE")] if fg["w"] == 9 or calls else [])
+    k = m._KeepFocus()
+    monkeypatch.setattr(m._KeepFocus, "_allow", lambda self: None)
+    with k:
+        pass                      # block ends before the IDE window shows
+    _t.sleep(0.3)
+    fg["w"] = 9                   # the new IDE window takes the focus now
+    _t.sleep(0.3)
+    assert fg["w"] == 1           # handed back to the user's window
+    k.on = False

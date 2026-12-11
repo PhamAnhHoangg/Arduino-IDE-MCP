@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.12.17
+- Fix: the plugin could knock you out of a full-screen window (game, video, F11 browser, VR app).
+  A newly opened Arduino IDE window grabbed the focus about 1 s after it appeared, just after the
+  focus guard had stopped. Now:
+  - No new IDE window is opened while you're in a full-screen window (the check still runs).
+  - A new IDE window starts minimized on the taskbar instead of jumping over your work.
+  - The focus guard keeps working for 6 s after the window opens.
+  - Verify is not pressed in a minimized IDE, so it is never restored over your work.
+- Tested on a real PC (0.12.16): libraries installed by themselves (DHT + NewPing in one go),
+  Verify pressed in the background, the IDE compiled, 42 s in all.
+
 ## 0.12.16
 - Faster: code appears in the IDE about 2.5 times quicker (50 words in about 3 s instead of 11;
   long code at most about 8 s), and writing starts 1 s after a new IDE window shows instead of 3.

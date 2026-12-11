@@ -681,7 +681,7 @@ class _KeepFocus:
     Sends no key, click or mouse movement."""
 
     def __enter__(self):
-        self.on = False
+        self.on, self.until = False, float("inf")
         try:
             self.ctypes, self.wt, self.u = _win()
             self.u.GetForegroundWindow.restype = self.wt.HWND
@@ -710,8 +710,19 @@ class _KeepFocus:
         self.u.SendInput(1, c.byref(i), c.sizeof(Input))
 
     def _watch(self):
+        try:
+            self._loop()
+        finally:
+            try:
+                self.u.LockSetForegroundWindow(2)
+            except Exception:
+                pass
+
+    def _loop(self):
         first = 0.0
-        while self.on and (not first or time.time() < first + 2):   # later it is the user who switched
+        # keeps going a few seconds after the block ends: a new IDE window grabs the focus about 1 s
+        # after it appears, once its page has loaded
+        while self.on and time.time() < self.until and (not first or time.time() < first + 2):
             now = self.u.GetForegroundWindow()
             if now and now != self.mine and now not in self.before and now in {h for h, _ in _ide_windows()}:
                 first = first or time.time()
@@ -723,8 +734,37 @@ class _KeepFocus:
 
     def __exit__(self, *_):
         if self.on:
-            self.on = False
-            self.u.LockSetForegroundWindow(2)
+            self.until = time.time() + 6   # the watch thread unlocks when it ends
+
+
+def _user_fullscreen() -> bool:
+    """Windows: is the window the user is in covering its whole monitor (full screen: game, video,
+    F11 browser, VR app)? A maximized window leaves the taskbar free, so it doesn't count."""
+    try:
+        ctypes, wintypes, user32 = _win()
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        fg = user32.GetForegroundWindow()
+        if not fg:
+            return False
+        cls = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(fg, cls, 64)
+        if cls.value in ("Progman", "WorkerW", "Shell_TrayWnd"):   # desktop / taskbar
+            return False
+        r = wintypes.RECT()
+        user32.GetWindowRect(fg, ctypes.byref(r))
+
+        class MonitorInfo(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                        ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+        mi = MonitorInfo()
+        mi.cbSize = ctypes.sizeof(MonitorInfo)
+        user32.MonitorFromWindow.restype = wintypes.HANDLE
+        if not user32.GetMonitorInfoW(user32.MonitorFromWindow(fg, 2), ctypes.byref(mi)):
+            return False
+        m = mi.rcMonitor
+        return r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom
+    except Exception:
+        return False
 
 
 def _start_ide(ino: Path) -> None:
@@ -732,7 +772,8 @@ def _start_ide(ino: Path) -> None:
     std handle on NUL. os.startfile let the IDE inherit this server's stdout pipe (the MCP channel
     to Claude): the IDE wrote its log into it and crashed with "EPIPE: broken pipe" once Claude
     restarted the server."""
-    subprocess.Popen(["cmd", "/c", "start", "", str(ino)], stdin=subprocess.DEVNULL,
+    # /min: the new window starts minimized on the taskbar instead of jumping over the user's work
+    subprocess.Popen(["cmd", "/c", "start", "/min", "", str(ino)], stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
 
@@ -768,6 +809,12 @@ def _open_in_ide(ino: Path, force: bool = False, fqbn: str = "") -> str:
                     pass
             _step(f"{ino.name} already open in Arduino IDE")
             return f"Already open in Arduino IDE: {ino}"
+    if win and not force and _user_fullscreen():
+        # a new window would steal the focus for a moment, and a full-screen app (game, video,
+        # F11 browser, VR) drops out of full screen when that happens
+        _step("NOT opened in Arduino IDE: the user is in a full-screen window")
+        return (f"Not opened in Arduino IDE: you're in a full-screen window, so nothing was opened over it. "
+                f"Open {ino} yourself when you want to look; the check still runs.")
     try:
         if win:
             _start_ide(ino)  # opens with the app .ino files are linked to (Arduino IDE)
@@ -1462,8 +1509,10 @@ def _verify_in_background(title_hint: str = "") -> str:
     if not page:
         return "Verify was not pressed: the Arduino IDE window has no page yet. Try again in a few seconds."
     if user32.IsIconic(wintypes.HWND(hwnd)):
-        user32.ShowWindow(wintypes.HWND(hwnd), 4)   # show it again without making it the active window
-        time.sleep(0.5)
+        # restoring it would pop it up over the user's work: leave it on the taskbar
+        _step("Verify not pressed: the IDE is minimized (left there)")
+        return ("Verify was not pressed in the IDE because its window is minimized, and restoring it would "
+                "pop it up over your work. The compile result above is the real check.")
     scale = (user32.GetDpiForWindow(wintypes.HWND(hwnd)) or 96) / 96
     pos = (int(20 * scale) << 16) | int(26 * scale)
     name, start = title.split(" |")[0], time.time()

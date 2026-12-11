@@ -136,5 +136,12 @@ def test_ide_never_inherits_the_mcp_pipe(monkeypatch, tmp_path):
     monkeypatch.setattr(m.subprocess, "Popen", lambda cmd, **kw: got.append((cmd, kw)))
     m._start_ide(tmp_path / "a b" / "x.ino")
     cmd, kw = got[0]
-    assert cmd[:4] == ["cmd", "/c", "start", ""] and cmd[4].endswith("x.ino")
+    assert cmd[:5] == ["cmd", "/c", "start", "/min", ""] and cmd[5].endswith("x.ino")   # minimized, no pop-up
     assert all(kw[k] is m.subprocess.DEVNULL for k in ("stdin", "stdout", "stderr")) and kw["close_fds"]
+
+
+def test_no_new_ide_window_over_a_full_screen_app(monkeypatch, tmp_path):
+    m, ino, calls = _win_ide(monkeypatch, tmp_path, [None, (1, "blink | Arduino IDE 2.3.11")])
+    monkeypatch.setattr(m, "_user_fullscreen", lambda: True)
+    out = m._open_in_ide(ino)
+    assert out.startswith("Not opened in Arduino IDE: you're in a full-screen window") and calls["start"] == 0
