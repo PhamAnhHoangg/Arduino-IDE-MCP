@@ -4,6 +4,11 @@
 - New skill `forced-close-ide` and `ide` action `close`: force-closes a stuck Arduino IDE (every
   IDE window and its helper processes, nothing else) when you ask, e.g. "close the IDE". Sketch
   files on disk are kept.
+- Tested on a real PC: it closed all 8 Arduino IDE processes and nothing else, and Hai confirmed
+  "close the IDE" works from Claude. (If it does nothing, check that the arduino plugin is
+  installed in Claude: without it Claude has no Arduino tools.)
+- Tested on a real PC (0.12.18): library auto-install, then Verify pressed in the background,
+  31 s in all, and the IDE never came to the front.
 
 ## 0.12.18
 - New IDE windows are no longer asked to start minimized: Arduino IDE ignores it, and a minimized
