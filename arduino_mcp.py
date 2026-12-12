@@ -2112,11 +2112,22 @@ def ide(action: str, code: str = "", sketch_path: str = "") -> str:
     background; upload brings the IDE to the front."""
     a = action.lower().strip()
     if a == "open":
-        try:  # save the board that is plugged in (if exactly one kind), never a guess
-            fq = {b[1] for b in _detect_boards()}
-        except Exception:
-            fq = set()
-        return open_in_ide(sketch_path=sketch_path, code=code, fqbn=fq.pop() if len(fq) == 1 else "")
+        # open first: looking for a plugged-in board takes a few seconds and the IDE doesn't read
+        # the saved board anyway, so that runs in the background afterwards
+        out = open_in_ide(sketch_path=sketch_path, code=code)
+        if sketch_path:
+            import threading
+
+            def attach():
+                try:  # save the board that is plugged in (if exactly one kind), never a guess
+                    fq = {b[1] for b in _detect_boards()}
+                    if len(fq) == 1:
+                        p = Path(sketch_path)
+                        _attach(p.parent if p.suffix == ".ino" else p, fq.pop())
+                except Exception:
+                    pass
+            threading.Thread(target=attach, daemon=True).start()
+        return out
     if a == "type":
         return type_in_ide(code=code, sketch_path=sketch_path)
     if a in ("verify", "upload"):

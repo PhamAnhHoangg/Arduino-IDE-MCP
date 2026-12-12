@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.20
+- `ide open` starts Arduino IDE straight away; looking for a plugged-in board (a few seconds) now
+  runs afterwards in the background.
+
 ## 0.12.19
 - New skill `forced-close-ide` and `ide` action `close`: force-closes a stuck Arduino IDE (every
   IDE window and its helper processes, nothing else) when you ask, e.g. "close the IDE". Sketch
