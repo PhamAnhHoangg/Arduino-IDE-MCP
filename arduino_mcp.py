@@ -2091,12 +2091,51 @@ def install(name: str) -> str:
     return install_core(name) if re.fullmatch(r"[\w.-]+:[\w.-]+", name) else install_library(name)
 
 
+
+def _updatable() -> list[tuple[str, str, str]]:
+    """[(library, installed, newest)] for installed libraries that have a newer version."""
+    _, out = _exec(["lib", "list", "--updatable", "--format", "json"], 120)
+    try:
+        data = json.loads(out[out.index("{") if out.lstrip().startswith("{") else out.index("["):])
+    except Exception:
+        return []
+    libs = data.get("installed_libraries", []) if isinstance(data, dict) else data
+    res = []
+    for e in libs or []:
+        lib = e.get("library", e)
+        rel = e.get("release") or {}
+        res.append((lib.get("name", ""), lib.get("version", ""), rel.get("version", "")))
+    return [r for r in res if r[0]]
+
+
+def update_libraries(name: str = "") -> str:
+    """Update installed libraries (all, or only `name`) to their newest version, like the IDE's
+    "Updates are available" notice, then report what changed."""
+    _update_index()
+    todo = [u for u in _updatable() if not name or u[0].lower() == name.lower()]
+    if not todo:
+        _step("no library updates")
+        return f"Library {name} is already the newest version." if name else "All libraries are up to date."
+    code, out = _exec(["lib", "upgrade", *[u[0] for u in todo]], 900)
+    left = {u[0] for u in _updatable()}
+    done = [f"{n} {a} -> {b}" for n, a, b in todo if n not in left]
+    failed = [n for n, _, _ in todo if n in left]
+    _step(f"updated {len(done)} librar{'y' if len(done) == 1 else 'ies'}")
+    lines = [f"UPDATED: {', '.join(done)}"] if done else []
+    if failed:
+        lines.append(f"NOT UPDATED: {', '.join(failed)}\n{out[-400:]}")
+    lines.append("Sketches pinned with library lock keep their pinned versions. Recompile to check nothing broke.")
+    return "\n".join(lines)
+
 @tool
 def library(name: str = "", filter: str = "", search: str = "", lock: str = "", find: str = "",
-            install: bool = False) -> str:
+            install: bool = False, update: bool = False) -> str:
     """Real functions of installed library `name` (filter narrows). search: find libraries (version,
     headers). No args: list installed. find=sketch path: which libraries it needs, installed or
-    missing (install=True installs them). lock=sketch path: pin versions in sketch.yaml + libraries.lock."""
+    missing (install=True installs them). lock=sketch path: pin versions in sketch.yaml + libraries.lock.
+    update=True: update installed libraries to their newest version (all, or only `name`)."""
+    if update:
+        return update_libraries(name)
     if find:
         return find_libraries(find, install)
     if lock:

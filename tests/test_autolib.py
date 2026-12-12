@@ -145,3 +145,10 @@ def test_no_new_ide_window_over_a_full_screen_app(monkeypatch, tmp_path):
     monkeypatch.setattr(m, "_user_fullscreen", lambda: True)
     out = m._open_in_ide(ino)
     assert out.startswith("Not opened in Arduino IDE: you're in a full-screen window") and calls["start"] == 0
+
+
+def test_library_update(tmp_path):
+    env = fake_cli(tmp_path / "cli")
+    first, again = _call(tmp_path, [("library", {"update": True}), ("library", {"update": True})], env)
+    assert first.startswith("UPDATED: Servo 1.2.1 -> 1.2.2"), first
+    assert again.startswith("All libraries are up to date")

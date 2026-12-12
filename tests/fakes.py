@@ -70,6 +70,11 @@ elif a[:2] == ["lib", "search"]:
              "releases": {v: {}, "1.0.0": {}}} for n, (v, inc, s) in LIBS.items()
             if q in n.lower().replace(" ", "") or any(q in i.lower() for i in inc) or q in s.lower()]
     print(json.dumps({"libraries": hits, "status": "success"}) if "--format" in a else "\n".join(f'Name: "{h["name"]}"' for h in hits))
+elif a[:2] == ["lib", "list"] and "--updatable" in a:
+    old = [] if "Servo" in st.get("upgraded", []) else [{"library": {"name": "Servo", "version": "1.2.1"}, "release": {"version": "1.2.2"}}]
+    print(json.dumps({"installed_libraries": old}))
+elif a[:2] == ["lib", "upgrade"]:
+    st.setdefault("upgraded", []).extend(a[2:]); save(); print("upgraded " + " ".join(a[2:]))
 elif a[:2] == ["lib", "list"]:
     have = ["Servo"] + st.get("installed", [])
     print(json.dumps({"installed_libraries": [{"library": {"name": n, "version": LIBS[n][0], "provides_includes": LIBS[n][1]}} for n in have if n in LIBS]}))

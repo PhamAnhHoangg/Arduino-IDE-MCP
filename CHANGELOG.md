@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.21
+- New skill `library-update` and `library(update=True)`: updates installed libraries to their
+  newest version (all, or one by name) in the background, like the IDE's "Updates are available
+  for some of your libraries" notice, then says what changed. Claude recompiles your sketch
+  afterwards to check nothing broke.
+
 ## 0.12.20
 - `ide open` starts Arduino IDE straight away; looking for a plugged-in board (a few seconds) now
   runs afterwards in the background.
