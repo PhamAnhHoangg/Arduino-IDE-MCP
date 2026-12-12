@@ -83,7 +83,7 @@ wiring steps used to build it. It works on real hardware.
 
 Paste code straight in (`code`) or point at a `.ino` file or sketch folder.
 Re-compiles are faster because each sketch keeps its build folder. The plugin
-also adds the `arduino-dev` skill, which teaches Claude this check, fix, test loop.
+also adds the `arduino-dev` skill, which teaches Claude this check, fix, test loop. A second skill, `forced-close-ide`, closes a stuck Arduino IDE when you ask ("close the IDE"): only the IDE, never other apps.
 
 ### 3D wiring, one step at a time
 
@@ -182,6 +182,8 @@ For any other board, tell Claude ("use an Uno") or change the default in
 - **`ide upload`** clicks **Sketch > Upload** in the IDE's menu (UI Automation
   through `comtypes`), which **does bring the IDE to the front**. `test_on_board`
   uploads without the IDE.
+- **`ide close`** force-closes every Arduino IDE window (only the IDE, nothing
+  else), for when it's stuck. Sketch files on disk are kept.
 - **Pages** (wiring steps, parts guide, plots, Falstad) don't open by
   themselves: Claude gives the link and you open it when you want. Later runs
   update the same file, so reload its tab. `ARDUINO_MCP_BROWSER=1` opens each

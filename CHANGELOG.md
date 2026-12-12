@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.19
+- New skill `forced-close-ide` and `ide` action `close`: force-closes a stuck Arduino IDE (every
+  IDE window and its helper processes, nothing else) when you ask, e.g. "close the IDE". Sketch
+  files on disk are kept.
+
 ## 0.12.18
 - New IDE windows are no longer asked to start minimized: Arduino IDE ignores it, and a minimized
   IDE would hide the code as it appears and skip Verify. Tested on a real PC (0.12.17): a

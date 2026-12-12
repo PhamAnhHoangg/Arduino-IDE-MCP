@@ -220,3 +220,17 @@ def test_keep_focus_outlives_the_block(monkeypatch):
     _t.sleep(0.3)
     assert fg["w"] == 1           # handed back to the user's window
     k.on = False
+
+
+def test_close_kills_only_arduino_ide(monkeypatch):
+    import arduino_mcp as m
+    ran = []
+    monkeypatch.setattr(m, "sys", types.SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(m, "_ide_windows", lambda: [(1, "a | Arduino IDE"), (2, "b | Arduino IDE")])
+    monkeypatch.setattr(m.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0, "SUCCESS", ""))
+    m._OPENED.add("x")
+    out = m.ide("close")
+    assert out.startswith("CLOSED Arduino IDE (2 window(s))")
+    assert ran == [["taskkill", "/IM", "Arduino IDE.exe", "/T", "/F"]] and not m._OPENED
+    monkeypatch.setattr(m.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 128, "", "ERROR: The process \"Arduino IDE.exe\" not found."))
+    assert m.ide("close").startswith("Arduino IDE was not running")

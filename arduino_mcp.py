@@ -2108,7 +2108,8 @@ def library(name: str = "", filter: str = "", search: str = "", lock: str = "", 
 def ide(action: str, code: str = "", sketch_path: str = "") -> str:
     """Arduino IDE window (Windows), for the user to watch. action: open | type (the
     code appears word by word; call it ONCE, with the finished code) | verify | upload (can't read
-    result). type and verify run in the background; upload brings the IDE to the front."""
+    result) | close (force-close a stuck Arduino IDE, only the IDE). type and verify run in the
+    background; upload brings the IDE to the front."""
     a = action.lower().strip()
     if a == "open":
         try:  # save the board that is plugged in (if exactly one kind), never a guess
@@ -2121,7 +2122,35 @@ def ide(action: str, code: str = "", sketch_path: str = "") -> str:
     if a in ("verify", "upload"):
         name = Path(sketch_path).stem if sketch_path else ""
         return ide_button(action=a, sketch_name=name)
-    return "action must be open, type, verify or upload."
+    if a in ("close", "force_close", "force-close"):
+        return close_ide()
+    return "action must be open, type, verify, upload or close."
+
+
+def close_ide() -> str:
+    """Force-close every Arduino IDE window and its helper processes (only the IDE: no other app).
+    For a stuck IDE, e.g. error boxes that keep coming back. Sketch files on disk are kept; edits
+    the IDE hadn't saved yet are lost (Arduino IDE 2 auto-saves by default)."""
+    if not sys.platform.startswith("win"):
+        return "close only works on Windows for now. Quit Arduino IDE yourself."
+    try:
+        n = len(_ide_windows())
+    except Exception:
+        n = 0
+    r = subprocess.run(["taskkill", "/IM", "Arduino IDE.exe", "/T", "/F"], stdin=subprocess.DEVNULL,
+                       capture_output=True, text=True, timeout=30,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+    _OPENED.clear()   # opening a sketch later starts a fresh window
+    if r.returncode == 0:
+        _step(f"force-closed Arduino IDE ({n} window(s))")
+        return (f"CLOSED Arduino IDE ({n} window(s)). Sketch files on disk are kept. "
+                f"Nothing else was closed.")
+    if "not found" in (r.stdout + r.stderr).lower():
+        _step("Arduino IDE was not running")
+        return "Arduino IDE was not running: nothing to close."
+    _step(f"taskkill failed: {(r.stderr or r.stdout).strip()[:200]}")
+    return ("Could not close Arduino IDE: " + (r.stderr or r.stdout).strip()[:300] +
+            '\nClose it yourself in PowerShell: Stop-Process -Name "Arduino IDE" -Force')
 
 
 # ================================================================ v0.10 tools
