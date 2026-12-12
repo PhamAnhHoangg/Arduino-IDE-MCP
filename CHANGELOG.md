@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.22
+- **Fix:** reopening the IDE (`ide open`) took your keyboard and cursor: it had no focus guard,
+  and for a sketch that was already open it brought the window to the front with an Alt key press.
+  Now every IDE action runs in the background.
+- Removed everything that could press keys, move the mouse or pull a window forward: the
+  Ctrl+R / Ctrl+U shortcuts, the Sketch-menu clicks (`ide_menu.py`, `comtypes`), and the old
+  Library Manager typing. `ide upload` now points to `test_on_board`, which uploads without the IDE.
+- A test reads the code and fails if any of these come back.
+
 ## 0.12.21
 - New skill `library-update` and `library(update=True)`: updates installed libraries to their
   newest version (all, or one by name) in the background, like the IDE's "Updates are available

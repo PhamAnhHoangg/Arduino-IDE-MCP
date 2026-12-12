@@ -628,32 +628,6 @@ def _ide_verify_now():
             _step(f"could not press Verify in Arduino IDE: {e}")
 
 
-def _ide_library(name: str):
-    """Windows: open the Arduino IDE's Library Manager (Ctrl+Shift+I) and search for `name`,
-    so the user sees the library the MCP is installing. Does nothing without an IDE window."""
-    # DISABLED (0.12.7): Ctrl+Shift+I toggles the panel, so a second call typed into the sketch
-    # editor and erased the code. Needs a way to confirm the search box has focus first.
-    if os.environ.get("ARDUINO_MCP_IDE_LIBRARY_UI") != "unsafe-test" or not _IDE_VIEW["hint"] \
-            or not sys.platform.startswith("win"):
-        return
-    try:
-        w = _find_ide(_IDE_VIEW["hint"])
-        if not w or not _focus(w[0]):
-            return
-        _chord(0x11, 0x10, ord("I"))          # Ctrl+Shift+I: Library Manager
-        time.sleep(1.5)
-        old = _get_clipboard()
-        if _set_clipboard(name):
-            _chord(0x11, ord("A"))
-            _chord(0x11, ord("V"))
-            time.sleep(2.0)
-            if old is not None:
-                _set_clipboard(old)
-        _step(f"showed '{name}' in the Arduino IDE Library Manager")
-    except Exception as e:
-        _step(f"could not show the library in Arduino IDE: {e}")
-
-
 IDE_OPEN_WAIT = float(os.environ.get("ARDUINO_MCP_IDE_WAIT", "30"))
 
 
@@ -803,12 +777,8 @@ def _open_in_ide(ino: Path, force: bool = False, fqbn: str = "") -> str:
             have = None
         if have:   # already open: don't start a second window (each one costs ~300 MB)
             _OPENED.add(str(ino))
-            if force:
-                try:
-                    _focus(have[0])
-                except Exception:
-                    pass
-            _step(f"{ino.name} already open in Arduino IDE")
+            # never brought to the front: the user may be typing somewhere else
+            _step(f"{ino.name} already open in Arduino IDE (left where it is)")
             return f"Already open in Arduino IDE: {ino}"
     if win and not force and _user_fullscreen():
         # a new window would steal the focus for a moment, and a full-screen app (game, video,
@@ -1203,7 +1173,8 @@ def open_in_ide(sketch_path: str = "", code: str = "", fqbn: str = "") -> str:
     already open, the user must close and reopen that window)."""
     sk = Sketch(sketch_path, code)
     try:
-        return _open_in_ide(sk.ino, force=True, fqbn=fqbn)
+        with _KeepFocus():   # a new IDE window must not take the user's keyboard
+            return _open_in_ide(sk.ino, force=True, fqbn=fqbn)
     finally:
         sk.cleanup()
 
@@ -1242,145 +1213,8 @@ def _find_ide(title_hint: str = "", wait: float = 0) -> tuple[int, str] | None:
         time.sleep(0.5)
 
 
-def _focus(hwnd: int) -> bool:
-    """Bring one window to the front. Returns False if Windows refused."""
-    ctypes, wintypes, user32 = _win()
-    if user32.GetForegroundWindow() == hwnd:
-        return True
-    user32.ShowWindow(hwnd, 9)  # restore if minimised
-    user32.keybd_event(0x12, 0, 0, 0)  # Alt tap: Windows only allows focus change after input
-    user32.SetForegroundWindow(hwnd)
-    user32.keybd_event(0x12, 0, 0x0002, 0)
-    time.sleep(0.4)
-    return user32.GetForegroundWindow() == hwnd
-
-
-def _chord(*vks: int):
-    _, _, user32 = _win()
-    for vk in vks:
-        user32.keybd_event(vk, 0, 0, 0)
-    for vk in reversed(vks):
-        user32.keybd_event(vk, 0, 0x0002, 0)
-
-
-def _set_clipboard(text: str) -> bool:
-    ctypes, wintypes, user32 = _win()
-    k32 = ctypes.windll.kernel32
-    k32.GlobalAlloc.restype = wintypes.HGLOBAL
-    k32.GlobalLock.restype = wintypes.LPVOID
-    k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
-    k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
-    user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
-    for _ in range(10):
-        if user32.OpenClipboard(None):
-            break
-        time.sleep(0.05)
-    else:
-        return False
-    try:
-        user32.EmptyClipboard()
-        data = text.encode("utf-16-le") + b"\0\0"
-        h = k32.GlobalAlloc(0x0002, len(data))
-        ctypes.memmove(k32.GlobalLock(h), data, len(data))
-        k32.GlobalUnlock(h)
-        return bool(user32.SetClipboardData(13, h))  # CF_UNICODETEXT
-    finally:
-        user32.CloseClipboard()
-
-
-def _get_clipboard() -> str | None:
-    ctypes, wintypes, user32 = _win()
-    k32 = ctypes.windll.kernel32
-    user32.GetClipboardData.restype = wintypes.HANDLE
-    k32.GlobalLock.restype = wintypes.LPVOID
-    k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
-    k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
-    if not user32.OpenClipboard(None):
-        return None
-    try:
-        h = user32.GetClipboardData(13)
-        if not h:
-            return None
-        ptr = k32.GlobalLock(h)
-        try:
-            return ctypes.wstring_at(ptr)
-        finally:
-            k32.GlobalUnlock(h)
-    finally:
-        user32.CloseClipboard()
-
-
 def _norm(t: str) -> str:
     return "\n".join(l.rstrip() for l in t.replace("\r\n", "\n").strip().split("\n"))
-
-
-def _press_in_ide(keys: str, title_hint: str) -> str:
-    """Windows only: bring the Arduino IDE window to the front and press a
-    shortcut (Ctrl+R = Verify, Ctrl+U = Upload), as a person would.
-    Refuses to type if it can't confirm the IDE window is in front."""
-    if not sys.platform.startswith("win"):
-        return "Pressing IDE buttons is only supported on Windows for now."
-    w = _find_ide(title_hint) or _find_ide()
-    if not w:
-        return "No Arduino IDE window found. Open the sketch first (open_in_ide)."
-    hwnd, title = w
-    if not _focus(hwnd):
-        _step(f"REFUSED to press keys: could not bring '{title}' to the front")
-        return f"Could not bring '{title}' to the front, so I didn't press anything. Click the IDE window and try again."
-    _chord(0x11, ord(keys.upper()))
-    _step(f"pressed Ctrl+{keys.upper()} in '{title}'")
-    return f"Pressed Ctrl+{keys.upper()} in '{title}'."
-
-
-MENU_ITEM = {"verify": "Verify/Compile", "upload": "Upload"}
-_COMTYPES_TRIED = {"pip": False}
-
-
-def _run_menu(args: list[str]):
-    return subprocess.run([sys.executable, str(Path(__file__).with_name("ide_menu.py")), *args],
-                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
-                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-
-
-def _menu_in_ide(action: str, title_hint: str) -> str:
-    """Windows: click Sketch > Verify/Compile or Sketch > Upload in the open Arduino IDE, through
-    the IDE's own menu (UI Automation, no typing), so the user watches the menu open and the click
-    happen. Runs ide_menu.py as a child process. Falls back to the keyboard shortcut only when the
-    menu can't be used (comtypes missing, IDE not in English...)."""
-    keys = "r" if action == "verify" else "u"
-    if not sys.platform.startswith("win"):
-        return "Pressing IDE buttons is only supported on Windows for now."
-    item = MENU_ITEM[action]
-    try:
-        r = _run_menu([title_hint, item])
-        if r.returncode == 3 and not _COMTYPES_TRIED["pip"]:
-            _COMTYPES_TRIED["pip"] = True
-            _step("installing comtypes (needed to click IDE menus)")
-            subprocess.run([sys.executable, "-m", "pip", "install", "-q", "comtypes>=1.4"],
-                           stdin=subprocess.DEVNULL, capture_output=True, timeout=180,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            r = _run_menu([title_hint, item])
-        lines = [l.strip() for l in (r.stdout or "").splitlines() if l.strip()]
-    except Exception as e:  # noqa: BLE001
-        r, lines = None, [f"RESULT stopped: {e}"]
-    for l in lines:
-        _step("IDE menu: " + l.removeprefix("RESULT "))
-    last = lines[-1].removeprefix("RESULT ") if lines else "stopped: no output"
-    if r is not None and r.returncode == 0 and last.startswith("clicked"):
-        return "Clicked " + last.removeprefix("clicked: ") + " (through the IDE menu)."
-    if "no Arduino IDE window" in last:
-        return "No Arduino IDE window found. Open the sketch first (ide open)."
-    if "nothing clicked" not in last:
-        # the click may have gone through (error after it, or a timeout): pressing the shortcut too
-        # could verify or upload twice
-        _step(f"IDE menu click unclear ({last}); no shortcut pressed")
-        return (f"Not sure the IDE menu click happened ({last}). Nothing else was pressed, so it can't "
-                f"run twice. Look at the IDE; confirm with check_sketch / serial.")
-    if os.environ.get("ARDUINO_MCP_IDE_KEYS") == "1":   # old way: takes the focus and presses keys
-        _step(f"menu click not possible ({last}); using the shortcut Ctrl+{keys.upper()} instead")
-        return _press_in_ide(keys, title_hint)
-    return (f"Couldn't click the IDE menu ({last}). Nothing was pressed, so your keyboard and other "
-            f"windows weren't touched. The check above is still the real result.")
 
 
 LIVE_MAX_SECONDS = 8   # long code appears several words at a time, so it never takes longer
@@ -1533,13 +1367,16 @@ def _verify_in_background(title_hint: str = "") -> str:
 
 
 def ide_button(action: str = "verify", sketch_name: str = "") -> str:
-    """Windows: press Verify (in the background) or click Sketch > Upload (brings the
-    IDE to the front) in the open Arduino IDE so the user sees it run there. Uses the IDE's selected board/port.
-    Can't read the IDE result: confirm with check_sketch or serial."""
+    """Windows: press Verify in the open Arduino IDE in the background so the user sees it compile.
+    Upload is not pressed in the IDE (that needed its menu, which takes the keyboard): use
+    test_on_board, which uploads without touching the IDE. Can't read the IDE result."""
     a = action.lower().strip()
     if a not in ("verify", "upload"):
         return "action must be 'verify' or 'upload'."
-    return (_verify_in_background(sketch_name) if a == "verify" else _menu_in_ide(a, sketch_name)) + (
+    if a == "upload":
+        return ("Upload isn't pressed in the Arduino IDE: that would take your keyboard and mouse. "
+                "Use test_on_board: it uploads in the background and checks the board answers.")
+    return _verify_in_background(sketch_name) + (
         "\nIt can't read the IDE's result: confirm with check_sketch or serial. If the IDE fails with "
         "'No board selected', pick the board once in the IDE's board dropdown (it remembers it).")
 
@@ -2147,8 +1984,8 @@ def library(name: str = "", filter: str = "", search: str = "", lock: str = "", 
 def ide(action: str, code: str = "", sketch_path: str = "") -> str:
     """Arduino IDE window (Windows), for the user to watch. action: open | type (the
     code appears word by word; call it ONCE, with the finished code) | verify | upload (can't read
-    result) | close (force-close a stuck Arduino IDE, only the IDE). type and verify run in the
-    background; upload brings the IDE to the front."""
+    result) | close (force-close a stuck Arduino IDE, only the IDE). Everything runs in the
+    background: never the user's keyboard, mouse or window focus. upload: use test_on_board."""
     a = action.lower().strip()
     if a == "open":
         # open first: looking for a plugged-in board takes a few seconds and the IDE doesn't read

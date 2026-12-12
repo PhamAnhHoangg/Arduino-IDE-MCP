@@ -179,9 +179,10 @@ For any other board, tell Claude ("use an Uno") or change the default in
   and the window you are in stays in front. The IDE's build files show whether it
   started compiling; the result itself can't be read, so Claude confirms with a
   normal check.
-- **`ide upload`** clicks **Sketch > Upload** in the IDE's menu (UI Automation
-  through `comtypes`), which **does bring the IDE to the front**. `test_on_board`
-  uploads without the IDE.
+- **`ide upload`** isn't pressed in the IDE (its menu took the keyboard). Use
+  `test_on_board`: it uploads in the background and checks the board answers.
+- **Nothing takes your keyboard, mouse or window focus.** No skill presses keys,
+  moves the mouse or brings a window to the front; a test checks the code for it.
 - **`ide close`** force-closes every Arduino IDE window (only the IDE, nothing
   else), for when it's stuck. Sketch files on disk are kept. Tested on Windows
   with Arduino IDE 2.3.11. Just say "close the IDE".
@@ -376,7 +377,7 @@ only as an assist tool in the README's Credits.
 | `library` | Real functions of an installed library, search the Library Manager (versions, headers), `find` what a sketch needs, `lock` exact versions in `sketch.yaml`. |
 | `install` | Install a board core (`arduino:samd`) or a library (`Servo`). |
 | `boards` | arduino-cli status and connected boards, or search a board's FQBN. |
-| `ide` | Arduino IDE window (Windows): `open`, `type` the code in, press `verify` / `upload`. |
+| `ide` | Arduino IDE window (Windows), all in the background: `open`, `type` the code in, press `verify`, `close`. |
 | `wiring_steps` | Opens a 3D step-by-step breadboard wiring page in your browser (see below). |
 | `project` | `new`: a project folder with sketch, `sketch.yaml`, `wiring.json`, `libraries.lock`, README. `check`: pin conflicts, power and ground problems, sketch vs wiring. |
 | `snippets` | Save code under a name with tags, find it again, put it into a sketch. |
@@ -553,7 +554,7 @@ Optional environment variables, added with `-e` in `claude mcp add`
 **Not tested yet:**
 - macOS.
 - Finding the arduino-cli bundled in Arduino IDE 2 (tested only with a separate arduino-cli).
-- Reading the result of `ide verify/upload` (the IDE button is pressed, the result isn't read).
+- Reading the result of `ide verify` (the IDE button is pressed, the result isn't read).
 - v0.11 on a real board: `selftest upload=True`, `calibrate` sweeps on a real servo or motor
   (and the Motor Carrier calibrator), `plot` on a real port.
 - A real Wokwi simulation run (needs wokwi-cli and a token; only the "not installed" path and the

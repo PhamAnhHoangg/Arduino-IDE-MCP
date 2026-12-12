@@ -65,7 +65,6 @@ def _win_ide(monkeypatch, tmp_path, windows):
     monkeypatch.setattr(m, "_start_ide", lambda p: calls.__setitem__("start", calls["start"] + 1))
     seq = list(windows)
     monkeypatch.setattr(m, "_find_ide", lambda hint="", wait=0: seq.pop(0) if seq else None)
-    monkeypatch.setattr(m, "_focus", lambda h: True)
     monkeypatch.setattr(m, "_free_ram_gb", lambda: 0.4)
     m._OPENED.clear()
     d = tmp_path / "blink"
@@ -107,26 +106,6 @@ def test_live_window_opens_once_on_windows(monkeypatch):
     # any std handle argument would hand the window the MCP server's own pipes (blank window,
     # stray lines in the MCP channel): there must be none
     assert not {"stdin", "stdout", "stderr"} & set(kw)
-
-
-def test_library_manager_typing_is_disabled(monkeypatch):
-    import types
-    import arduino_mcp as m
-    keys, clip = [], {"v": "mine"}
-    monkeypatch.setattr(m, "sys", types.SimpleNamespace(platform="win32"))
-    monkeypatch.setattr(m, "_find_ide", lambda hint="", wait=0: (1, "weather | Arduino IDE 2.3.11"))
-    monkeypatch.setattr(m, "_focus", lambda h: True)
-    monkeypatch.setattr(m, "_chord", lambda *vk: keys.append(vk))
-    monkeypatch.setattr(m, "_get_clipboard", lambda: clip["v"])
-    monkeypatch.setattr(m, "_set_clipboard", lambda t: clip.__setitem__("v", t) or True)
-    monkeypatch.setattr(m.time, "sleep", lambda s: None)
-    m._IDE_VIEW["hint"] = ""
-    m._ide_library("NewPing")
-    assert keys == []                                   # no IDE view: nothing pressed
-    m._IDE_VIEW["hint"] = "weather"
-    m._ide_library("NewPing")
-    assert keys == []                                   # disabled: it once typed into the sketch
-    m._IDE_VIEW["hint"] = ""
 
 
 def test_ide_never_inherits_the_mcp_pipe(monkeypatch, tmp_path):
