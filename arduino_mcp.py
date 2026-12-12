@@ -2111,7 +2111,7 @@ def _updatable() -> list[tuple[str, str, str]]:
 def update_libraries(name: str = "") -> str:
     """Update installed libraries (all, or only `name`) to their newest version, like the IDE's
     "Updates are available" notice, then report what changed."""
-    _update_index()
+    _exec(["lib", "update-index"], 300)   # always fresh here: a release from today must show up
     todo = [u for u in _updatable() if not name or u[0].lower() == name.lower()]
     if not todo:
         _step("no library updates")
