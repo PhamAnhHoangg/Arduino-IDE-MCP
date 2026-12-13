@@ -238,6 +238,24 @@ def strip_header(src: str) -> str:
     return src
 
 
+def _libraries(idx: dict) -> list[str]:
+    """One line per <library> the sketch includes: its Library Manager name, or 'built in'."""
+    import libfinder
+    out, seen = [], set()
+    for i in idx["items"]:
+        if i["kind"] != "include" or not i["name"].startswith("<"):
+            continue
+        base = i["name"].strip("<>").rsplit("/", 1)[-1].rsplit(".", 1)[0]
+        if base in seen:
+            continue
+        seen.add(base)
+        if base in libfinder.BUILTIN or i["name"].strip("<>").split(".")[0] in libfinder.BUILTIN:
+            out.append(f"{i['name']:<28} built in (nothing to install)")
+        else:
+            out.append(f"{i['name']:<28} install \"{libfinder.KNOWN.get(base, base)}\" (Library Manager)")
+    return out or ["none: only built-in Arduino functions"]
+
+
 def write_header(ino: Path, folder: Path | None = None) -> int:
     """Put (or refresh) a comment index at the top of the main .ino. Line numbers
     in it are correct for the file after the header is added. Returns its length."""
@@ -248,8 +266,10 @@ def write_header(ino: Path, folder: Path | None = None) -> int:
     groups = [(label, [i for i in idx["items"] if i["kind"] == kind])
               for kind, label in (("function", "functions"), ("class", "classes"), ("pin", "pin setup"))]
     groups = [(l, its) for l, its in groups if its]
-    n_head = 3 + sum(1 + len(its) for _, its in groups)  # start, files line, end + rows
-    rows = []
+    libs = _libraries(idx)
+    abouts = sum(1 for _, its in groups for i in its if i.get("about"))
+    n_head = 3 + (1 + len(libs)) + sum(1 + len(its) for _, its in groups) + abouts  # start, files, end + rows
+    rows = ["//  libraries needed:"] + [f"//    {l}" for l in libs]
     for label, its in groups:
         rows.append(f"//  {label}:")
         for i in its:
@@ -257,6 +277,8 @@ def write_header(ino: Path, folder: Path | None = None) -> int:
             where = "line" if i["file"] == ino.name else f"{i['file']} line"
             nm = f"{i['class']}::{i['name']}" if i.get("class") and "::" not in i["name"] else i["name"]
             rows.append(f"//    {nm:<28} {where} {ln}")
+            if i.get("about"):
+                rows.append(f"//      {i['about'][:90]}")
     header = [HEAD_START, f"//  {len(idx['files'])} files. Ask Claude: explain <function name>", *rows, HEAD_END]
     ino.write_text("\n".join(header) + "\n" + body, encoding="utf-8")
     return n_head

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.25
+- The code index at the top of a sketch (`explain` index) now lists the libraries it needs
+  (with the Library Manager name to install, or "built in", or "none") and a one-line
+  description of each function from the comment above it.
+- `arduino-dev`: every sketch Claude writes explains itself: a plain-words header (what it
+  does, wiring), a comment on each block and on each line that isn't obvious, then the code index.
+
 ## 0.12.24
 - Plugin description lists the 6 skills.
 - `wiring-guide` also covers the wiring dashboard (schematic, pins, parts, where to buy).

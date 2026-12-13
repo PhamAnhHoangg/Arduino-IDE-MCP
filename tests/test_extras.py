@@ -267,3 +267,18 @@ def test_header_line_numbers_point_at_the_code(tmp_path):
             assert m.group(1) in lines[int(m.group(2)) - 1], row
     ci.write_header(ino)  # running again replaces the header, doesn't stack
     assert ino.read_text().count(ci.HEAD_START) == 1 and len(ino.read_text().splitlines()) == len(lines)
+
+
+def test_header_lists_libraries_needed(tmp_path):
+    d = tmp_path / "lib_sk"
+    d.mkdir()
+    ino = d / "lib_sk.ino"
+    ino.write_text("#include <DHT.h>\n#include <Wire.h>\n// reads it\nvoid setup() {}\nvoid loop() {}\n")
+    ci.write_header(ino)
+    head = ino.read_text().split(ci.HEAD_END)[0]
+    assert 'install "DHT sensor library"' in head and "built in" in head and "reads it" in head
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    (bare / "bare.ino").write_text("void setup() {}\nvoid loop() {}\n")
+    ci.write_header(bare / "bare.ino")
+    assert "none: only built-in Arduino functions" in (bare / "bare.ino").read_text()
