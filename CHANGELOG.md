@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.23
+- New skills `board-serial` (find the board, read and send serial), `wiring-guide` (3D wiring
+  steps, pin and power check, parts list) and `live-plot` (live graph or recording of sensor
+  values). The tools were there before; these skills make Claude use them when you ask in plain words.
+
 ## 0.12.22
 - **Fix:** reopening the IDE (`ide open`) took your keyboard and cursor: it had no focus guard,
   and for a sketch that was already open it brought the window to the front with an Alt key press.

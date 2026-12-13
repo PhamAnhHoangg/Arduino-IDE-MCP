@@ -83,7 +83,7 @@ wiring steps used to build it. It works on real hardware.
 
 Paste code straight in (`code`) or point at a `.ino` file or sketch folder.
 Re-compiles are faster because each sketch keeps its build folder. The plugin
-also adds the `arduino-dev` skill, which teaches Claude this check, fix, test loop. A `library-update` skill updates your libraries when you ask ("update my libraries", or when the IDE says updates are available). A `forced-close-ide` skill, closes a stuck Arduino IDE when you ask ("close the IDE"): only the IDE, never other apps.
+also adds the `arduino-dev` skill, which teaches Claude this check, fix, test loop. A `library-update` skill updates your libraries when you ask ("update my libraries", or when the IDE says updates are available). A `forced-close-ide` skill closes a stuck Arduino IDE when you ask ("close the IDE"): only the IDE, never other apps. A `board-serial` skill finds your board and reads or sends serial ("what is my board printing"). A `wiring-guide` skill shows the 3D wiring steps and checks your pins ("how do I wire this"). A `live-plot` skill graphs or records sensor values ("graph my sensor").
 
 ### 3D wiring, one step at a time
 
