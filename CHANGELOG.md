@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.26
+- Fix: the code index gave a function the wrong line (and no description) when it came right
+  after an `#include` and a comment.
+
 ## 0.12.25
 - The code index at the top of a sketch (`explain` index) now lists the libraries it needs
   (with the Library Manager name to install, or "built in", or "none") and a one-line

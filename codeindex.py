@@ -103,6 +103,14 @@ def _scan_file(path: Path, rel: str) -> list[dict]:
         if name.split("::")[-1] in _KEYWORDS:
             continue
         start = m.start("sig") + len(m.group("sig")) - len(m.group("sig").lstrip())
+        # the match can begin on an #include line or run over blanked comment lines: skip those
+        while "\n" in clean[start:m.start("name")]:
+            nl = clean.index("\n", start)
+            head_line = lines[_line_of(clean, start) - 1].strip() if _line_of(clean, start) <= len(lines) else ""
+            if clean[start:nl].strip() and not head_line.startswith("#"):
+                break
+            start = nl + 1
+            start += len(clean[start:]) - len(clean[start:].lstrip())
         cls = next((c for s, e, c in class_spans if s < start < e), "")
         if depth_at[start] > (1 if cls else 0):
             continue  # inside another function body
