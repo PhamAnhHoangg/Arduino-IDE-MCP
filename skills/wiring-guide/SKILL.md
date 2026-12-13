@@ -1,6 +1,6 @@
 ---
 name: wiring-guide
-description: This skill should be used when the user wants to know how to wire their Arduino project or check the wiring, e.g. "how do I wire this", "show me the wiring", "which pin goes where", "check my pins", "what parts do I need".
+description: This skill should be used when the user wants to know how to wire their Arduino project, see its wiring dashboard or check the wiring, e.g. "how do I wire this", "show me the wiring", "make a wiring dashboard", "show the schematic", "which pin goes where", "check my pins", "what parts do I need".
 ---
 
 Show and check wiring with the `arduino` tools.
@@ -10,5 +10,5 @@ Show and check wiring with the `arduino` tools.
 3. Last step: the USB cable to the laptop (and the battery, if any).
 4. Pin check before wiring or uploading: `pin_check` with the sketch_path. Fix every clash (a pin used twice, PWM on a non-PWM pin, Serial pins 0/1 in use) before going on.
 5. Power check: `project` check. Servos and motors must not run from the board's 5V pin, and every power source must share GND.
-6. Parts list or where to buy: `check_sketch` with guide=True. List electronic components only, never tools, chargers or plugging steps.
+6. Wiring dashboard (one page with the schematic, board pins, parts checklist and where to buy): `check_sketch` with guide=True. Use it for "dashboard", "overview", "schematic", parts list or where to buy. List electronic components only, never tools, chargers or plugging steps.
 7. The page never opens by itself: give the user the file link in one line. After a change, tell them to reload the tab they already have.

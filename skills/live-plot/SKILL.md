@@ -10,4 +10,5 @@ Graph or record sensor values with the `arduino` tools.
 3. Stop when the user is done: `plot` with action `stop`. It saves a CSV and the graph; report min/max/mean in one line.
 4. Record for a set time without watching: `log` with `seconds` (e.g. 60). It returns the CSV path and min/max/mean.
 5. `PORT BUSY`: the IDE's Serial Monitor or Plotter has the port. Ask the user to close it; never close apps yourself.
-6. Values that don't change or look wrong: check the wiring first (see the wiring-guide skill), then the sketch.
+6. No board plugged in: say live plot needs the board's numbers, and offer a simulation instead: `simulate` the sketch (needs a diagram.json and WOKWI_CLI_TOKEN), then `plot` with `lines` = the simulated serial output, clearly called simulated. Without a token, offer a demo with `plot` `lines`, clearly called a demo.
+7. Values that don't change or look wrong: check the wiring first (see the wiring-guide skill), then the sketch.

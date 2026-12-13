@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.24
+- Plugin description lists the 6 skills.
+- `wiring-guide` also covers the wiring dashboard (schematic, pins, parts, where to buy).
+- `live-plot`: with no board plugged in, it offers a Wokwi simulation (or a labelled demo) instead.
+
 ## 0.12.23
 - New skills `board-serial` (find the board, read and send serial), `wiring-guide` (3D wiring
   steps, pin and power check, parts list) and `live-plot` (live graph or recording of sensor
