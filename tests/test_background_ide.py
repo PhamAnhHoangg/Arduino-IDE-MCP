@@ -122,7 +122,8 @@ def test_keep_focus_outlives_the_block(monkeypatch):
     fg = {"w": 1}
     calls = []
     u = types.SimpleNamespace(GetForegroundWindow=lambda: fg["w"], LockSetForegroundWindow=lambda x: calls.append(("lock", x)),
-                              SetForegroundWindow=lambda h: fg.__setitem__("w", 1), SendInput=lambda *a: 1)
+                              SetForegroundWindow=lambda h: fg.__setitem__("w", 1), SendInput=lambda *a: 1,
+                              SetWindowPos=lambda *a: calls.append(("behind", a[0], a[1], a[-1])))
     u.GetForegroundWindow.restype = None
     import ctypes
     wt = types.SimpleNamespace(HWND=lambda h: h)
@@ -136,6 +137,7 @@ def test_keep_focus_outlives_the_block(monkeypatch):
     fg["w"] = 9                   # the new IDE window takes the focus now
     _t.sleep(0.3)
     assert fg["w"] == 1           # handed back to the user's window
+    assert ("behind", 9, 1, 0x213) in calls   # and the new window was put behind the user's one
     k.on = False
 
 
@@ -167,3 +169,10 @@ def test_ide_upload_is_not_pressed_in_the_ide(monkeypatch):
     import arduino_mcp as m
     monkeypatch.setattr(m, "sys", types.SimpleNamespace(platform="win32"))
     assert "test_on_board" in m.ide_button("upload", "weather")
+
+
+def test_new_ide_window_goes_behind_without_taking_focus():
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / "arduino_mcp.py").read_text(encoding="utf-8")
+    calls = [l for l in src.splitlines() if ".SetWindowPos(" in l]
+    assert calls and all("0x213" in l for l in calls)  # NOMOVE|NOSIZE|NOACTIVATE|NOOWNERZORDER

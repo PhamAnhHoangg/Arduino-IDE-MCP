@@ -696,15 +696,22 @@ class _KeepFocus:
         first = 0.0
         # keeps going a few seconds after the block ends: a new IDE window grabs the focus about 1 s
         # after it appears, once its page has loaded
-        while self.on and time.time() < self.until and (not first or time.time() < first + 2):
+        while self.on and time.time() < self.until and (not first or time.time() < first + 3):
             now = self.u.GetForegroundWindow()
-            if now and now != self.mine and now not in self.before and now in {h for h, _ in _ide_windows()}:
+            new = [h for h, _ in _ide_windows() if h not in self.before]
+            if new and now == self.mine:
+                # a new IDE window goes behind the user's window, not on top of it: it shows on the
+                # taskbar until they click it. SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER: no focus change.
+                first = first or time.time()
+                for h in new:
+                    self.u.SetWindowPos(self.wt.HWND(h), self.wt.HWND(self.mine), 0, 0, 0, 0, 0x213)
+            if now and now != self.mine and now in new:
                 first = first or time.time()
                 self.u.LockSetForegroundWindow(2)
                 self._allow()
                 self.u.SetForegroundWindow(self.wt.HWND(self.mine))
                 self.u.LockSetForegroundWindow(1)
-            time.sleep(0.02)
+            time.sleep(0.05)
 
     def __exit__(self, *_):
         if self.on:

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.29
+- A new Arduino IDE window now opens **behind** the window you're using (it shows on the
+  taskbar until you click it). Before, it didn't take your keyboard but was still drawn on top.
+
 ## 0.12.28
 - Wiring dashboard: one part on several pins (`// PART: Soil moisture sensor, signal AO -> A0` and
   `..., power VCC -> D7`) is listed once, not as two parts to buy.
