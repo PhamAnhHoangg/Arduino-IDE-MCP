@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.28
+- Wiring dashboard: one part on several pins (`// PART: Soil moisture sensor, signal AO -> A0` and
+  `..., power VCC -> D7`) is listed once, not as two parts to buy.
+- Wiring dashboard: "Tools you need" is now "Also needed" and lists only electronic extras
+  (breadboard, jumper wires, resistors); no screwdrivers, strippers, chargers or meters.
+
 ## 0.12.27
 - New example `examples/moisture_detector` (Mega, soil moisture sensor): the model for how every
   sketch explains itself. A header with LIBRARIES NEEDED, WIRING, WHAT IT DOES and an INDEX of

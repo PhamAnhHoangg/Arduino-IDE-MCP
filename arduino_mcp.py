@@ -1438,24 +1438,28 @@ def _plan(src: str, fqbn: str) -> dict:
         key = where.upper().replace(" ", "")
         links = [l for l in links if l[0].upper().replace(" ", "") != key]
         parts = [pt for pt in parts if not re.search(rf"\b{re.escape(where)}\b|pin {re.escape(where.lstrip('Dd'))}\b", pt[1])]
-        parts.append((name, where))
-        links.append((where, name))
+        base, _, role = name.partition(",")  # "Soil moisture sensor, signal AO -> A0": one part, two pins
+        base = base.strip()
+        parts.append((base, f"{role.strip()} -> {where}" if role.strip() else where))
+        links.append((where, base))
+    declared = {n.partition(",")[0].strip() for n, _ in re.findall(r"//\s*PART:\s*(.+?)\s*->\s*(.+)", src)}
+    merged: dict[str, str] = {}
+    for n, w in parts:  # a declared part on several pins is one part to buy
+        if n in declared and n in merged:
+            merged[n] += f"; {w}"
+        else:
+            merged[n if n in declared else f"{n}\0{len(merged)}"] = w
+    parts = [(n.split("\0")[0], w) for n, w in merged.items()]
     core = ":".join(fqbn.split(":")[:2])
     software = [f"Board package {core}", "Arduino IDE 2 or arduino-cli"] + \
                [f"Library: {l}" for l in libs if l not in BUILTIN_LIBS]
     names = " ".join(n for n, _ in parts)
-    tools = []
-    if carrier and "DC motor" in names:
-        tools += [("Small flat screwdriver (2-2.5 mm)", "tightens the motor wires in screw terminals"),
-                  ("Wire stripper", "bare ~5 mm of each motor wire")]
-    if carrier:
-        tools.append(("18650 charger", "charge the battery before you start"))
+    tools = []  # electronic extras only (no screwdrivers, strippers, chargers or meters)
     if any(l[0][:1] in "DA" and l[0][1:2].isdigit() for l in links):
         tools += [("Breadboard", "holds the parts while testing"),
                   ("Jumper wires (male-male)", "board pin to part, and GND to GND")]
     if "LED / output" in names or "LED or motor" in names:
         tools.append(("220 ohm resistor per LED", "stops the LED burning out"))
-    tools.append(("Multimeter (optional)", "check battery voltage and wiring"))
     return {"board": board, "parts": parts, "links": links, "software": software, "libs": libs, "tools": tools}
 
 
@@ -1773,7 +1777,7 @@ text{{fill:var(--fg);font-size:13px}} .l{{fill:var(--acc);font-weight:600;font-s
 <h1>{e(sketch)}: what you need</h1><p class="sub">Generated from the sketch's code. Tick things off as you go.</p>
 <section><h2>Wiring schematic</h2><div class="sc">{svg}</div></section>
 <section><h2>Parts</h2><ul>{li(plan["parts"])}</ul></section>
-<section><h2>Tools you need</h2><ul>{li(plan["tools"])}</ul></section>
+<section><h2>Also needed</h2><ul>{li(plan["tools"])}</ul></section>
 <section><h2>Software</h2><ul>{sw}</ul></section>
 {_shop_html(plan)}
 <p class="note">Worked out from the code, so it knows which pins and ports are used, not which exact part you

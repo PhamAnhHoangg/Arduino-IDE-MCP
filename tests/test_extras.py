@@ -282,3 +282,14 @@ def test_header_lists_libraries_needed(tmp_path):
     (bare / "bare.ino").write_text("void setup() {}\nvoid loop() {}\n")
     ci.write_header(bare / "bare.ino")
     assert "none: only built-in Arduino functions" in (bare / "bare.ino").read_text()
+
+
+def test_one_part_on_two_pins_is_listed_once():
+    import arduino_mcp as m
+    src = ("const int S = A0;  // PART: Soil moisture sensor, signal AO -> A0\n"
+           "const int P = 7;   // PART: Soil moisture sensor, power VCC -> D7\n"
+           "void setup(){pinMode(P,OUTPUT);} void loop(){analogRead(S);}\n")
+    plan = m._plan(src, "arduino:avr:mega")
+    names = [n for n, _ in plan["parts"]]
+    assert names.count("Soil moisture sensor") == 1 and not any("potentiometer" in n for n in names)
+    assert not any(w in str(plan["tools"]).lower() for w in ("screwdriver", "stripper", "charger", "multimeter"))
