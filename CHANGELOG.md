@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.27
+- New example `examples/moisture_detector` (Mega, soil moisture sensor): the model for how every
+  sketch explains itself. A header with LIBRARIES NEEDED, WIRING, WHAT IT DOES and an INDEX of
+  which lines do what, `[n]` section markers, and a comment on each line. CI compiles it.
+- `arduino-dev` rule 2 now asks for exactly this header.
+
 ## 0.12.26
 - Fix: the code index gave a function the wrong line (and no description) when it came right
   after an `#include` and a comment.

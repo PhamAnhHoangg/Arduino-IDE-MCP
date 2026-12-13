@@ -39,6 +39,7 @@ jobs:
           sketch-paths: |
             - examples/serial_selftest
             - examples/ros2_bridge
+            - examples/moisture_detector
           libraries: |
             - name: Servo
 
