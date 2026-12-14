@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.30
+- Wiring schematic: one part on several pins is drawn once, with every wire to it labelled by
+  its pin name (e.g. AO, VCC in red) and one GND.
+
 ## 0.12.29
 - A new Arduino IDE window now opens **behind** the window you're using (it shows on the
   taskbar until you click it). Before, it didn't take your keyboard but was still drawn on top.

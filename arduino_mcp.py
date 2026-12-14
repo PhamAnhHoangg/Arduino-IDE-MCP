@@ -1684,6 +1684,11 @@ def _schematic_svg(sketch: str, plan: dict) -> str:
     g = _board_geometry(plan, T)
     P = g["ports"]
     items = []  # (part, kind, [(x, y, edge, label, colour)])
+    roles = {}  # (part, pin) -> its pin name on the part, from `// PART: name, role -> pin` notes
+    for name, where in plan["parts"]:
+        for seg in where.split(";"):
+            if "->" in seg and seg.split("->")[0].strip():
+                roles[(name, seg.split("->")[1].strip().upper().replace(" ", ""))] = seg.split("->")[0].split()[-1]
     for port, part in plan["links"]:
         key = port.upper().replace(" ", "")
         kind = next((v for k, v in ICON_WORDS if k in part.lower()), "part")
@@ -1698,6 +1703,15 @@ def _schematic_svg(sketch: str, plan: dict) -> str:
                 src = [(x, y, ed, w, c) for (x, y, ed, _, _), (w, c) in zip(src, SERVO_WIRES)]
             else:
                 src = src + P["GND_"]
+        role = roles.get((part, key))
+        if role and src:  # a named pin of a declared part: label the wire with it (VCC in red)
+            x, y, ed, _, _ = src[0]
+            src[0] = (x, y, ed, role, "#ff5a5a" if role.upper() in ("VCC", "V+", "5V", "+") else "#ffffff")
+        same = next((it for it in items if it[0] == part and role), None)
+        if same:  # one part on several pins: one drawing, every wire to it, one GND
+            gnd = [w for w in same[3] + src if w[3] == "GND"][:1]
+            same[3][:] = [w for w in same[3] if w[3] != "GND"] + [w for w in src if w[3] != "GND"] + gnd
+            continue
         items.append((part, kind, port, src))
         if kind == "servo" and "33 IoT" in plan["board"] and src[1][3] == "+5V" and "SERVO1" not in P:
             g["notes"].append("Nano 33 IoT: its 5V pin stays off until the VUSB jumper is soldered. "
@@ -1714,7 +1728,8 @@ def _schematic_svg(sketch: str, plan: dict) -> str:
     o, labels = [], []
     ch, bl, tl = g["right"] + 40, 0, 0
     for (part, kind, port, src), yr in zip(items, ys):
-        offs = [-20, 0, 20] if len(src) == 3 else ([-14, 14] if len(src) == 2 else [0])
+        offs = [-20, 0, 20] if len(src) == 3 else ([-14, 14] if len(src) == 2 else
+                                                   [int(20 * (k - (len(src) - 1) / 2)) for k in range(len(src))])
         for (x, y, edge, wl, col), off in zip(src, offs):
             ty = yr + off
             if edge == "r":
