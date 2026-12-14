@@ -221,4 +221,30 @@ def test_show_page_by_project_name(tmp_path, monkeypatch):
     d.mkdir(parents=True)
     (d / "moisture_detector.ino").write_text("void setup(){} void loop(){}")
     (d / "moisture_detector_wiring_steps.html").write_text("<html>w</html>")
-    assert "PAGE: " in m.show_page("moisture detector") and "wiring_steps" in m.show_page("moisture detector")
+    assert "PAGE: " in m.show_page("moisture detector") and "_dashboard.html" in m.show_page("moisture detector")
+
+
+def test_project_dashboard_has_all_tabs(tmp_path, monkeypatch):
+    import json as _j
+    import arduino_mcp as m
+    monkeypatch.setattr(m, "SCRATCH", tmp_path / "sk")
+    monkeypatch.setattr(m.Path, "home", lambda: tmp_path)
+    d = tmp_path / "sk" / "moisture_detector"
+    d.mkdir(parents=True)
+    (d / "moisture_detector.ino").write_text(
+        "/* SOIL MOISTURE DETECTOR */\nconst int S = A0;\nconst int P = 7;\n"
+        "void setup(){pinMode(P,OUTPUT);Serial.begin(115200);}\nvoid loop(){analogRead(S);}\n")
+    (d / "sketch.yaml").write_text("default_fqbn: arduino:avr:mega\n")
+    (d / "wiring.json").write_text(_j.dumps({"board": "mega", "title": "moisture_detector", "parts": [
+        {"id": "soil", "type": "sensor", "label": "Soil moisture sensor", "terms": ["AO", "VCC", "GND"]},
+        {"id": "pc", "type": "laptop"}], "steps": [
+        {"title": "VCC", "place": ["soil"], "wires": [["soil.VCC", "pin:7", "red"]]},
+        {"title": "AO", "wires": [["soil.AO", "pin:A0", "yellow"]]},
+        {"title": "USB", "place": ["pc"], "wires": [["usb", "pc.USB", "grey"]]}]}))
+    out = m.show_page("moisture detector")
+    assert "moisture_detector_dashboard.html" in out
+    html = (d / "moisture_detector_dashboard.html").read_text()
+    for tab in ("Overview", "Wiring", "Schematic &amp; parts", "Code", "Arduino Mega 2560", "SOIL MOISTURE DETECTOR"):
+        assert tab in html, tab
+    assert "potentiometer" not in html and "Soil moisture sensor" in html
+    assert "No project called" in m.show_page("no such thing")

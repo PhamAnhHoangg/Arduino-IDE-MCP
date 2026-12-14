@@ -1874,8 +1874,35 @@ def _open_page(target, suffix: str = "") -> bool:
         return False
 
 
+def _wiring_part_notes(folder: Path) -> str:
+    """`// PART:` lines worked out from the project's wiring.json wires (part.TERM <-> pin:N), so the
+    parts page and schematic show the real parts instead of guessing from the code."""
+    try:
+        spec = json.loads((folder / "wiring.json").read_text(encoding="utf-8"))
+    except Exception:
+        return ""
+    label = {p.get("id"): p.get("label") or p.get("id") for p in spec.get("parts", [])}
+    lines = []
+    for st in spec.get("steps", []):
+        for w in st.get("wires", []):
+            ends = [str(x) for x in w[:2]]
+            pin = next((x[4:] for x in ends if x.startswith("pin:")), None)
+            term = next((x for x in ends if "." in x and not x.startswith(("pin:", "pc.", "usb"))), None)
+            if not pin or not term or pin.upper().startswith("GND") or pin.upper() in ("5V", "3V3", "3.3V", "VIN"):
+                continue
+            pid, t = term.split(".", 1)
+            if pid not in label:
+                continue
+            pin = pin if pin.upper().startswith("A") else f"D{pin}"
+            lines.append(f"// PART: {label[pid]}, {t} -> {pin}")
+    return "\n".join(lines)
+
+
 def _write_guide(sk: "Sketch", fqbn: str) -> str:
-    plan = _plan(sk.ino.read_text(encoding="utf-8", errors="replace"), fqbn)
+    src = sk.ino.read_text(encoding="utf-8", errors="replace")
+    if "// PART:" not in src:
+        src += "\n" + _wiring_part_notes(sk.src_dir)
+    plan = _plan(src, fqbn)
     out = sk.src_dir / f"{sk.ino.stem}_parts.html"
     out.write_text(_guide_html(sk.ino.stem, plan), encoding="utf-8")
     (sk.src_dir / f"{sk.ino.stem}_schematic.svg").write_text(_schematic_svg(sk.ino.stem, plan), encoding="utf-8")
@@ -2880,17 +2907,101 @@ def _page_ok(path: str) -> Path | None:
     return None
 
 
+
+
+def _dashboard(folder: Path) -> Path:
+    """One page for a whole project, with tabs: Overview (what it does, board, libraries, pin table,
+    checks), Wiring (3D steps), Schematic & parts, Code. Written next to the sketch."""
+    import html as _h
+    e = _h.escape
+    sk = Sketch(str(folder))
+    try:
+        src = sk.ino.read_text(encoding="utf-8", errors="replace")
+        fqbn = _sketch_yaml(sk.src_dir).get("default_fqbn", "") or DEFAULT_FQBN
+        board = BOARD_NAMES.get(fqbn, fqbn)
+        name = sk.ino.stem
+        about = re.search(r"/\*(.*?)\*/", src, re.S)
+        about = about.group(1).strip("\n") if about else "\n".join(
+            l.lstrip("/ ") for l in src.splitlines()[:6] if l.strip().startswith("//"))
+        checks = pin_check.__wrapped__(sketch_path=str(sk.ino))
+        tabs = [("Overview", None)]
+        frames = {}
+        if (sk.src_dir / "wiring.json").exists():
+            try:
+                wiring_steps.__wrapped__(sketch_path=str(sk.ino))
+            except Exception as ex:
+                _step(f"wiring steps skipped: {ex}")
+        for label, pat in (("Wiring", "*_wiring_steps.html"), ("Schematic & parts", "*_parts.html")):
+            if label == "Schematic & parts":
+                _write_guide(sk, fqbn)
+            pages = sorted(sk.src_dir.glob(pat))
+            if pages:
+                tabs.append((label, pages[0]))
+                frames[label] = pages[0].read_text(encoding="utf-8", errors="replace")
+        tabs.append(("Code", None))
+        ok = "no problems" in checks.splitlines()[0]
+        head_line, rest = checks.splitlines()[0], checks.splitlines()[1:]
+        code_rows = "".join(f"<tr><td>{i}</td><td>{e(l) or '&nbsp;'}</td></tr>"
+                            for i, l in enumerate(src.splitlines(), 1))
+        btns = "".join(f'<button data-t="{k}"{" class=on" if k == 0 else ""}>{e(t)}</button>'
+                       for k, (t, _) in enumerate(tabs))
+        panes = []
+        for k, (t, _) in enumerate(tabs):
+            if t == "Overview":
+                body = (f'<div class="cards"><div class="card"><b>Board</b><span>{e(board)}</span></div>'
+                        f'<div class="card {"good" if ok else "bad"}"><b>Pin + wiring check</b>'
+                        f'<span>{"No problems" if ok else e(head_line.split(": ", 1)[-1])}</span></div>'
+                        f'<div class="card"><b>Folder</b><span class="sm">{e(str(sk.src_dir))}</span></div></div>'
+                        f'<h3>What it does</h3><pre>{e(about)}</pre><h3>Pins and checks</h3><pre>{e(chr(10).join(rest))}</pre>')
+            elif t == "Code":
+                body = f'<table class="code">{code_rows}</table>'
+            else:
+                body = f'<iframe sandbox="allow-scripts" srcdoc="{e(frames[t], quote=True)}"></iframe>'
+            panes.append(f'<section data-p="{k}"{"" if k == 0 else " hidden"}>{body}</section>')
+        page = f"""<!doctype html><html><head><meta charset="utf-8"><title>{e(name)} dashboard</title><style>
+:root{{--bg:#0f1730;--card:#1b2547;--fg:#e8ecff;--mut:#9fb0e0;--acc:#ffd23f}}
+*{{box-sizing:border-box}}body{{margin:0;font:14px system-ui,Segoe UI,sans-serif;background:var(--bg);color:var(--fg)}}
+header{{padding:14px 18px 0}}h1{{margin:0;font-size:20px}}.sub{{color:var(--mut);margin:2px 0 10px}}
+nav{{display:flex;gap:6px;padding:0 18px;border-bottom:1px solid #2c3966}}
+nav button{{background:none;border:0;color:var(--mut);font:inherit;font-weight:600;padding:9px 12px;cursor:pointer;border-bottom:3px solid transparent}}
+nav button.on{{color:var(--fg);border-color:var(--acc)}}section{{padding:14px 18px}}
+.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}}
+.card{{background:var(--card);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:4px}}
+.card b{{color:var(--mut);font-size:12px;text-transform:uppercase}}.card span{{font-size:16px;font-weight:600}}
+.card .sm{{font-size:12px;word-break:break-all}}.good{{border-left:4px solid #3ecf8e}}.bad{{border-left:4px solid #ff6b6b}}
+h3{{margin:16px 0 6px;font-size:14px;color:var(--mut)}}pre{{background:var(--card);border-radius:10px;padding:10px 12px;white-space:pre-wrap;margin:0}}
+iframe{{width:100%;height:640px;border:0;border-radius:10px;background:#fff}}
+.code{{border-collapse:collapse;font:12px ui-monospace,Consolas,monospace;width:100%}}
+.code td{{padding:0 8px;white-space:pre;vertical-align:top}}.code td:first-child{{color:var(--mut);text-align:right;user-select:none;width:1%}}
+</style></head><body><header><h1>{e(name)}</h1><div class="sub">{e(board)} · project dashboard</div></header>
+<nav>{btns}</nav>{"".join(panes)}
+<script>document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{{
+document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x===b));
+document.querySelectorAll("section").forEach(s=>s.hidden=s.dataset.p!==b.dataset.t);}});</script></body></html>"""
+        out = sk.src_dir / f"{name}_dashboard.html"
+        out.write_text(page, encoding="utf-8")
+        _UI_PAGES.add(str(out.resolve()))
+        _step(f"wrote {out}")
+        return out
+    finally:
+        sk.cleanup()
+
+
 @mcp.tool(meta={"ui": {"resourceUri": PAGE_UI}})
 def show_page(path: str) -> str:
-    """Show a page this plugin made (wiring steps, parts/wiring dashboard, plot) inside the chat.
-    path: the .html path from a tool reply, or a project name (shows its wiring steps, else its
-    parts page)."""
+    """Show a page inside the chat. path: a project name or folder -> its dashboard (tabs:
+    overview, 3D wiring steps, schematic & parts, code), made fresh; or an .html path this plugin
+    wrote (a plot, one page)."""
     if not path.lower().endswith(".html"):
         d = Path(_find_sketch(path)).expanduser()
-        if d.is_dir():
-            pages = sorted(d.glob("*_wiring_steps.html")) + sorted(d.glob("*_parts.html"))
-            if pages:
-                path = str(pages[0])
+        if d.suffix == ".ino":
+            d = d.parent
+        if not d.is_dir():
+            return f"No project called '{path}'. Projects: {_sketch_list()}. Pass one of these names."
+        try:
+            path = str(_dashboard(d))
+        except Exception as ex:
+            return f"Couldn't build the dashboard for {d.name}: {ex}"
     p = _page_ok(path)
     if not p:
         return f"Can't show {path}: only .html pages this plugin made can be shown."

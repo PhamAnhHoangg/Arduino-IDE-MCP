@@ -1,6 +1,6 @@
 ---
 name: wiring-guide
-description: This skill should be used when the user wants to know how to wire their Arduino project, see its wiring dashboard or check the wiring, e.g. "how do I wire this", "show me the wiring", "make a wiring dashboard", "show the schematic", "which pin goes where", "check my pins", "what parts do I need".
+description: This skill should be used when the user wants to know how to wire their Arduino project, see its wiring dashboard or check the wiring, e.g. "how do I wire this", "show me the wiring", "make a wiring dashboard", "show my project", "show the schematic", "which pin goes where", "check my pins", "what parts do I need".
 ---
 
 Show and check wiring with the `arduino` tools.
@@ -13,4 +13,4 @@ Show and check wiring with the `arduino` tools.
 4. Pin check before wiring or uploading: `pin_check` with the sketch_path. Fix every clash (a pin used twice, PWM on a non-PWM pin, Serial pins 0/1 in use) before going on.
 5. Power check: `project` check. Servos and motors must not run from the board's 5V pin, and every power source must share GND.
 6. Before the dashboard, name each wired part in the sketch with an end-of-line note on its pin line, e.g. `// PART: Soil moisture sensor, signal AO -> A0` and `// PART: Soil moisture sensor, power VCC -> D7` (the same name before the comma = one part on several pins). Wiring dashboard (one page with the schematic, board pins, parts checklist and where to buy): `check_sketch` with guide=True. Use it for "dashboard", "overview", "schematic", parts list or where to buy. List electronic components only, never tools, chargers or plugging steps.
-7. Show every page in the chat: call `show_page` with the page's .html path right after making it (wiring steps first, then the dashboard). It appears as a panel in the conversation. Also give the file path in one line, for apps that can't show panels. The page never opens in the browser by itself.
+7. End with the project dashboard in the chat: `show_page` with the project's name. It is one panel with tabs (overview with board, pins and checks; 3D wiring steps; schematic & parts; code), made fresh each time. Also give the dashboard's file path in one line. Pages never open in the browser by themselves.

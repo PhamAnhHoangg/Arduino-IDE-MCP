@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0
+- **Project dashboard in the chat.** `show_page` with a project's name builds one page with tabs:
+  Overview (what it does, board, pin + wiring check, pin table), Wiring (3D steps), Schematic &
+  parts, and Code. It is made fresh each time and saved as NAME_dashboard.html.
+- The parts page and schematic now take the real parts from the project's wiring.json, instead of
+  guessing from the code ("analog sensor", "LED / output device").
+
 ## 0.13.2
 - Fix: `wiring_steps` crashed on a project whose wiring.json lists the board's built-in LED
   (no breadboard ends). Built-in parts are on the board, so nothing is drawn for them.
