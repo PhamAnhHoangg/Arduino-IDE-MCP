@@ -1507,6 +1507,7 @@ ICONS = {  # tiny line drawings, 24x24, drawn with currentColor
     "motor": '<circle cx="11" cy="12" r="7"/><path d="M8 15V9l3 3 3-3v6M18 12h4"/>',
     "led": '<path d="M7 14V9a5 5 0 0 1 10 0v5zM5 14h14M10 14v6M14 14v4"/>',
     "sensor": '<circle cx="12" cy="11" r="7"/><path d="M12 11l4-4M8 18v3M12 18v3M16 18v3"/>',
+    "probe": '<rect x="6" y="2" width="12" height="6" rx="1"/><path d="M9 8v13l1 1M15 8v13l-1 1"/>',
     "button": '<rect x="4" y="6" width="16" height="12" rx="2"/><circle cx="12" cy="12" r="3"/>',
     "usb": '<rect x="7" y="2" width="10" height="9" rx="1"/><path d="M10 5h1M13 5h1M12 11v5M9 16h6v5H9z"/>',
     "pc": '<rect x="3" y="4" width="18" height="12" rx="1"/><path d="M8 20h8M12 16v4"/>',
@@ -1521,7 +1522,7 @@ ICONS = {  # tiny line drawings, 24x24, drawn with currentColor
     "part": '<rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3"/>',
 }
 ICON_WORDS = [("charger", "charger"), ("resistor", "resistor"), ("carrier", "carrier"), ("battery", "battery"), ("18650", "battery"),
-              ("servo", "servo"), ("motor", "motor"), ("led", "led"), ("sensor", "sensor"), ("potentiometer", "sensor"),
+              ("servo", "servo"), ("motor", "motor"), ("led", "led"), ("moisture", "probe"), ("soil", "probe"), ("sensor", "sensor"), ("potentiometer", "sensor"),
               ("button", "button"), ("usb", "usb"), ("computer", "pc"), ("encoder", "encoder"),
               ("screwdriver", "screwdriver"), ("stripper", "strip"), ("breadboard", "breadboard"),
               ("jumper", "wire"), ("multimeter", "meter"), ("arduino", "board")]
@@ -1616,6 +1617,9 @@ def _footprint(kind: str, x: int, y: int) -> str:
                 f'<text x="{b+4}" y="{y-24}" class="pin">+</text><text x="{b+4}" y="{y+38}" class="pin">-</text>')
     if kind == "led":
         return f'<path d="M{b} {y-22}h10a22 22 0 1 1 0 44h-10z"/>'
+    if kind == "probe":  # soil moisture probe: small board on top, two long prongs
+        return (f'<rect x="{b}" y="{y-34}" width="60" height="22" rx="3"/>'
+                f'<path d="M{b+16} {y-12}v44l4 6M{b+44} {y-12}v44l-4 6"/>')
     if kind == "sensor":
         return f'<circle cx="{b+34}" cy="{y}" r="32"/><path d="M{b+34} {y}l18 -18"/>'
     if kind == "button":
@@ -1825,7 +1829,7 @@ li span span{{color:var(--mut)}} li label{{display:flex;gap:10px;align-items:cen
 .b{{fill:var(--acc)}} .bt{{fill:#fff;font-weight:600;font-size:15px}} .p{{fill:var(--bg);stroke:var(--line)}}
 text{{fill:var(--fg);font-size:13px}} .l{{fill:var(--acc);font-weight:600;font-size:12px}}
 .d{{fill:var(--acc)}} a{{color:var(--acc)}} select{{font:inherit}} .note{{color:var(--mut);font-size:13px}}</style></head><body><main>
-<h1>{e(sketch)}: what you need</h1><p class="sub">Generated from the sketch's code. Tick things off as you go.</p>
+<h1>{e(sketch)}: what you need</h1><p class="sub">Worked out from the sketch and its saved wiring. Tick things off as you go.</p>
 <section><h2>Wiring schematic</h2><div class="sc">{svg}</div></section>
 <section><h2>Parts</h2><ul>{li(plan["parts"])}</ul></section>
 <section><h2>Also needed</h2><ul>{li(plan["tools"])}</ul></section>

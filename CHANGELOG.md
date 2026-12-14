@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.1
+- Soil moisture sensors are drawn as a probe (board with two prongs), not a dial.
+- Parts page says it is worked out from the sketch and its saved wiring.
+
 ## 0.14.0
 - **Project dashboard in the chat.** `show_page` with a project's name builds one page with tabs:
   Overview (what it does, board, pin + wiring check, pin table), Wiring (3D steps), Schematic &
