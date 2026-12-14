@@ -86,6 +86,8 @@ color:#d8e0ff;font:12px ui-monospace,Consolas,monospace;white-space:pre-wrap;bor
 bar.addEventListener("click",e=>{const a=e.target.dataset&&e.target.dataset.a;if(!a)return;
 bar.querySelectorAll("button").forEach(b=>b.disabled=true);document.getElementById("mcpmsg").textContent="working...";
 vs.postMessage({a});});
+document.addEventListener("click",e=>{const d=e.target.closest&&e.target.closest("a.dl");if(!d)return;
+e.preventDefault();vs.postMessage({a:"open",file:d.getAttribute("download")});},true);
 window.addEventListener("message",e=>{const m=e.data||{};if(m.type!=="done")return;
 bar.querySelectorAll("button").forEach(b=>b.disabled=false);document.getElementById("mcpmsg").textContent=m.title||"";
 const o=document.getElementById("mcpout");o.style.display=m.text?"block":"none";o.textContent=m.text||"";});})();</script>`;
@@ -141,6 +143,14 @@ async function action(a) {
   if (panel) panel.webview.postMessage({ type: "done", title, text });
 }
 
+// "Download" links in the dashboard (LTspice .asc, .cir, .svg): inside the IDE, open the file
+// with its program instead (LTspice for .asc). Only on click, only files of the open project.
+function openFile(name) {
+  const f = panelFolder && name && path.join(panelFolder, path.basename(name));
+  if (f && fs.existsSync(f)) vscode.env.openExternal(vscode.Uri.file(f));
+  else vscode.window.setStatusBarMessage(`Not found: ${name}`, 5000);
+}
+
 function showPage(file, title) {
   const p = vscode.window.createWebviewPanel("arduinoMcpPage", title,
     { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true }, { enableScripts: true });
@@ -158,7 +168,10 @@ function open(folder) {
       { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
       { enableScripts: true, retainContextWhenHidden: true });
     panel.onDidDispose(() => { panel = null; if (watcher) watcher.close(); watcher = null; });
-    panel.webview.onDidReceiveMessage((m) => m && m.a && action(m.a));
+    panel.webview.onDidReceiveMessage((m) => {
+      if (m && m.a === "open") return openFile(m.file);
+      if (m && m.a) action(m.a);
+    });
   } else {
     panel.reveal(vscode.ViewColumn.Beside, true);
   }

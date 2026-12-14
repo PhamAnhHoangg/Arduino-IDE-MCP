@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.1
+- In the Arduino IDE panel, the .asc/.cir/.svg buttons open the file in its program (LTspice for .asc) instead of downloading.
+- Checked in the real LTspice 24.1.2 on Windows: the .cir runs (5 steps, A0 0.455 V wet .. 4.95 V dry) and the .asc netlists to the same circuit.
+
 ## 0.17.0
 - **Pro schematic + LTspice.** New dashboard tab next to the simple schematic: an EE-style drawing
   (Arduino as chip U1 with pin numbers, parts with references and values R1 10k, GND symbols,
