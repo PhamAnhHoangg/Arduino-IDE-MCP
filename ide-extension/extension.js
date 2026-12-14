@@ -77,6 +77,7 @@ const BAR = `<div id="mcpbar" style="position:sticky;top:0;z-index:99;display:fl
 padding:6px 10px;background:#0b1226;border-bottom:1px solid #2a3560;font:13px system-ui,sans-serif">
 <button data-a="check">Check wiring</button><button data-a="compile">Compile</button>
 <button data-a="upload">Upload</button><button data-a="plot">Live plot (20 s)</button>
+<button data-a="sim">Simulate (LTspice)</button><button data-a="openlt">Open in LTspice</button>
 <span id="mcpmsg" style="color:#9fb0e0;margin-left:6px"></span></div>
 <pre id="mcpout" style="display:none;margin:0;padding:8px 12px;max-height:30vh;overflow:auto;background:#060b18;
 color:#d8e0ff;font:12px ui-monospace,Consolas,monospace;white-space:pre-wrap;border-bottom:1px solid #2a3560"></pre>
@@ -124,6 +125,9 @@ async function action(a) {
     const r = await check(folder);
     title = r && r.ok ? "Wiring OK" : "Wiring problems";
     text = r ? (r.problems || []).map((p) => "- " + p).join("\n") || "Pins and wiring match." : "";
+  } else if (a === "openlt") {
+    openFile(path.basename(folder) + ".asc");
+    title = "Opening in LTspice";
   } else {
     if (a === "upload") {  // the board may drive a motor or servo: ask first
       const yes = await vscode.window.showWarningMessage(
@@ -133,10 +137,11 @@ async function action(a) {
     }
     const tool = { compile: ["check_sketch", { sketch_path: folder }],
       upload: ["test_on_board", { sketch_path: folder }],
-      plot: ["plot", { action: "start", seconds: 20, name: path.basename(folder) }] }[a];
+      plot: ["plot", { action: "start", seconds: 20, name: path.basename(folder) }],
+      sim: ["ltspice", { sketch_path: folder }] }[a];
     const r = await run(["--ide-run", tool[0], JSON.stringify(tool[1])], 300000);
     text = r.text || "";
-    title = { compile: "Compile", upload: "Upload", plot: "Live plot" }[a] + (r.ok ? ": done" : ": see below");
+    title = { compile: "Compile", upload: "Upload", plot: "Live plot", sim: "Simulation" }[a] + (r.ok ? ": done" : ": see below");
     const page = (text.match(/[A-Za-z]:[\\/][^\s"']+\.html|\/[^\s"']+\.html/) || [])[0];
     if (a === "plot" && page && fs.existsSync(page)) showPage(page, "Live plot");
   }

@@ -1,7 +1,7 @@
 {
   "name": "arduino",
-  "version": "0.17.1",
-  "description": "Arduino for Claude: write, compile, upload, test and debug sketches on a real board (wraps arduino-cli). Skills: arduino-dev, board-serial, wiring-guide (3D wiring, dashboard, pro schematic + LTspice), live-plot, library-update, forced-close-ide.",
+  "version": "0.18.0",
+  "description": "Arduino for Claude: write, compile, upload, test and debug sketches on a real board (wraps arduino-cli). Skills: arduino-dev, board-serial, wiring-guide (3D wiring, dashboard, pro schematic + LTspice simulation), live-plot, library-update, forced-close-ide.",
   "author": { "name": "PhamAnhHoangg" },
   "homepage": "https://github.com/PhamAnhHoangg/Arduino-IDE-MCP",
   "repository": "https://github.com/PhamAnhHoangg/Arduino-IDE-MCP",

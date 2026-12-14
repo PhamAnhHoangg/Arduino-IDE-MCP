@@ -2579,7 +2579,9 @@ def ltspice(sketch_path: str) -> str:
     """Professional schematic + circuit simulation files from the project's wiring.json: NAME.asc
     (LTspice schematic, press Run), NAME.cir (SPICE netlist: LTspice, ngspice, KiCad, Qucs-S) and
     NAME_schematic.svg (EE-style drawing). Arduino OUTPUT pins = sources, INPUT pins = 100M loads;
-    soil probes are stepped wet..dry. Also shown in the dashboard's Pro schematic tab."""
+    soil probes are stepped wet..dry. Then simulates it in LTspice/ngspice in the background (no
+    window): volts, analogRead value and the sketch's map() result per step, pin currents.
+    Also shown in the dashboard's Pro schematic tab."""
     sk = Sketch(sketch_path)
     try:
         src = sk.ino.read_text(encoding="utf-8", errors="replace")
@@ -2590,8 +2592,11 @@ def ltspice(sketch_path: str) -> str:
         return f"NO WIRING: {sk.src_dir} has no wiring.json (make one with wiring_steps first)."
     f, res = pro["files"], pro["res"]
     notes = "".join(f"\n- {n}" for n in res.notes)
+    if (sk.src_dir / f"{sk.ino.stem}_dashboard.html").exists():
+        _dashboard(sk.src_dir)   # refresh its Pro schematic tab
     return (f"LTSPICE: {res.parts} parts\nLTspice schematic: {f['asc']}\nSPICE netlist: {f['cir']}\n"
-            f"Drawing: {f['svg']}\nNETLIST:\n{res.cir}" + (f"NOTES:{notes}" if notes else ""))
+            f"Drawing: {f['svg']}\n{_sim_text(pro.get('sim'))}\nNETLIST:\n{res.cir}"
+            + (f"NOTES:{notes}" if notes else ""))
 
 
 @tool
@@ -3059,7 +3064,46 @@ def _spice_files(sk: "Sketch", src: str) -> dict | None:
     files["cir"].write_text(res.cir, encoding="utf-8")
     files["svg"].write_text(res.svg, encoding="utf-8")
     _step(f"wrote {files['asc'].name}, {files['cir'].name}, {files['svg'].name}")
-    return {"res": res, "files": files, "stem": stem}
+    return {"res": res, "files": files, "stem": stem, "sim": _simulate(files["cir"], res, src)}
+
+
+def _simulate(cir: Path, res, src: str) -> dict | None:
+    """Run the circuit in LTspice (or ngspice) in the background, no window; cached per netlist.
+    None if no simulator is installed or ARDUINO_MCP_SIM=0."""
+    import hashlib
+    import json as _json
+    import spice
+    if os.environ.get("ARDUINO_MCP_SIM", "1") == "0":
+        return None
+    cache = cir.with_name(cir.stem + "_sim.json")
+    h = hashlib.sha1(res.cir.encode() + src.encode()).hexdigest()
+    try:
+        old = _json.loads(cache.read_text(encoding="utf-8"))
+        if old.get("hash") == h:
+            return old["report"]
+    except Exception:
+        pass
+    if not (spice.find_ltspice() or shutil.which("ngspice")):
+        return None
+    rep = spice.report(res, spice.run(cir), src)
+    cache.write_text(_json.dumps({"hash": h, "report": rep}, indent=1), encoding="utf-8")
+    _step(f"simulated {cir.name} in {rep.get('simulator') or 'SPICE'}")
+    return rep
+
+
+def _sim_text(rep: dict | None) -> str:
+    if not rep:
+        return "SIMULATION: no simulator on this PC (install LTspice, free: analog.com/ltspice)."
+    if rep.get("error"):
+        return f"SIMULATION FAILED ({rep.get('simulator', '')}): {rep['error']}"
+    rows = rep.get("rows") or []
+    keys = list(rows[0]) if rows else []
+    out = [f"SIMULATION ({rep['simulator']}), one row per {rep.get('param') or 'run'}:",
+           " | ".join(keys)] + [" | ".join(str(r.get(k, "")) for k in keys) for r in rows]
+    if rep.get("map_constants"):
+        out.append(f"'sketch value' = what the sketch's map() with {', '.join(rep['map_constants'])} gives.")
+    out += [f"WARNING: {w}" for w in rep.get("warnings", [])]
+    return "\n".join(out)
 
 
 def _pro_pane(pro: dict, e) -> str:
@@ -3072,7 +3116,7 @@ def _pro_pane(pro: dict, e) -> str:
                 f'{label}</a>')
     stepped = ".step param Rsoil" in res.cir
     notes = "".join(f"<li>{e(n)}</li>" for n in res.notes)
-    return (f'<div class="svgbox">{res.svg}</div>'
+    return (f'<div class="svgbox">{res.svg}</div>' + _sim_html(pro.get("sim"), e) +
             f'<div class="dls">{dl("asc", "Download LTspice schematic (.asc)")}'
             f'{dl("cir", "Download SPICE netlist (.cir)")}{dl("svg", "Download drawing (.svg)")}</div>'
             f'<h3>Test it in LTspice</h3><pre>1. Open {e(files["asc"].name)} in LTspice (free, analog.com/ltspice).\n'
@@ -3084,6 +3128,25 @@ def _pro_pane(pro: dict, e) -> str:
             f'Files: {e(str(files["asc"].parent))}</pre>'
             + (f"<h3>Notes</h3><ul>{notes}</ul>" if notes else "")
             + f'<h3>Netlist</h3><pre>{e(res.cir)}</pre>')
+
+
+def _sim_html(rep: dict | None, e) -> str:
+    import spice
+    if not rep:
+        return ('<h3>Simulation</h3><pre>Install LTspice (free, analog.com/ltspice) and the dashboard '
+                'simulates this circuit by itself.</pre>')
+    if rep.get("error"):
+        return f'<h3>Simulation ({e(rep.get("simulator", ""))})</h3><pre class="badtxt">{e(rep["error"])}</pre>'
+    rows = rep.get("rows") or []
+    keys = list(rows[0]) if rows else []
+    head = "".join(f"<th>{e('Soil ' + rep['param'] if k == 'step' and rep.get('param') else k)}</th>" for k in keys)
+    body = "".join("<tr>" + "".join(f"<td>{e(str(r.get(k, '')))}</td>" for k in keys) + "</tr>" for r in rows)
+    expl = (f"<p class='mut'>'sketch value' is what your code's map() with {e(', '.join(rep['map_constants']))} "
+            f"turns the reading into.</p>" if rep.get("map_constants") else "")
+    warn = "".join(f"<li class='badtxt'>{e(w)}</li>" for w in rep.get("warnings", []))
+    return (f'<h3>Simulation ({e(rep["simulator"])}, run in the background)</h3>'
+            f'<div class="svgbox">{spice.chart(rep)}</div><table class="sim"><tr>{head}</tr>{body}</table>{expl}'
+            + (f"<ul>{warn}</ul>" if warn else ""))
 
 
 def _dashboard(folder: Path) -> Path:
@@ -3161,7 +3224,8 @@ h3{{margin:16px 0 6px;font-size:14px;color:var(--mut)}}pre{{background:var(--car
 iframe{{width:100%;height:max(640px,calc(100vh - 130px));border:0;border-radius:10px;background:#fff}}
 .svgbox{{background:#fff;border-radius:10px;padding:8px;overflow:auto}}.svgbox svg{{max-width:100%;height:auto}}
 .dls{{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}}.dl{{background:var(--card);color:var(--fg);padding:7px 12px;border-radius:8px;text-decoration:none;border:1px solid #3a4a85}}
-.dl:hover{{background:#2a3b75}}ul{{margin:0;padding-left:20px;color:var(--mut)}}
+.dl:hover{{background:#2a3b75}}.sim{{border-collapse:collapse;margin-top:10px}}.sim td,.sim th{{border:1px solid #2c3966;padding:5px 10px;text-align:right}}
+.sim th{{color:var(--mut);font-weight:600}}.mut{{color:var(--mut)}}.badtxt{{color:#ff8a8a}}ul{{margin:0;padding-left:20px;color:var(--mut)}}
 .code{{border-collapse:collapse;font:12px ui-monospace,Consolas,monospace;width:100%}}
 .code td{{padding:0 8px;white-space:pre;vertical-align:top}}.code td:first-child{{color:var(--mut);text-align:right;user-select:none;width:1%}}
 </style></head><body><header><h1>{e(name)}</h1><div class="sub">{e(board)} · project dashboard</div></header>
@@ -3218,7 +3282,7 @@ def _ide_check(folder: str) -> dict:
     return {"ok": not problems, "problems": problems, "dashboard": str(page)}
 
 
-_IDE_RUN = {"check_sketch": "check_sketch", "test_on_board": "test_on_board", "plot": "plot"}
+_IDE_RUN = {"check_sketch": "check_sketch", "test_on_board": "test_on_board", "plot": "plot", "ltspice": "ltspice"}
 
 
 def _ide_run(name: str, args: dict) -> dict:
@@ -3226,7 +3290,7 @@ def _ide_run(name: str, args: dict) -> dict:
     fn = globals()[_IDE_RUN[name]]
     text = getattr(fn, "__wrapped__", fn)(**args)
     head = text.lstrip().split("\n", 1)[0].upper()
-    ok = any(w in head for w in ("OK", "PASS", "PLOT ", "LIVE")) and "NO LIVE" not in head and not any(w in head for w in ("FAIL", "ERROR", "NEED"))
+    ok = any(w in head for w in ("OK", "PASS", "PLOT ", "LIVE", "LTSPICE")) and "SIMULATION FAILED" not in text and "NO LIVE" not in head and not any(w in head for w in ("FAIL", "ERROR", "NEED"))
     return {"ok": ok, "text": text}
 
 

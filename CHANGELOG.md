@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.0
+- **LTspice built in.** `ltspice` (and every dashboard build) now simulates the circuit in LTspice
+  in the background, with no window (or ngspice when LTspice isn't installed). The Pro schematic
+  tab shows a chart and a table: for each soil wetness, the A0 volts, the analogRead() value and
+  what the sketch's own map() (DRY_VALUE/WET_VALUE) turns it into, plus the current each Arduino
+  pin supplies, with a warning above 20 mA. Results are cached until the circuit or code changes.
+- IDE add-on 0.3.0: **Simulate (LTspice)** and **Open in LTspice** buttons on the dashboard.
+
 ## 0.17.1
 - In the Arduino IDE panel, the .asc/.cir/.svg buttons open the file in its program (LTspice for .asc) instead of downloading.
 - Checked in the real LTspice 24.1.2 on Windows: the .cir runs (5 steps, A0 0.455 V wet .. 4.95 V dry) and the .asc netlists to the same circuit.

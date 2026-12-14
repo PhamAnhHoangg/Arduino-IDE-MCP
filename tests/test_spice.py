@@ -66,3 +66,54 @@ def test_netlist_runs_in_ngspice(tmp_path):
         r = subprocess.run(["ngspice", "-b", str(tmp_path / "t.cir")], capture_output=True, text=True, timeout=60)
         out[rs] = float(next(l for l in r.stdout.splitlines() if l.startswith("v(a0)")).split("=")[1])
     assert out["1k"] < 1 and out["1Meg"] > 4.5   # wet = low, dry = high, like the sketch expects
+
+
+LT_LOG = """Circuit: * moisture_detector
+.step rsoil=1000
+.step rsoil=1e+06
+
+Measurement: v_a0
+  step\tAVG(v(a0))\tFROM\tTO
+     1\t0.454545\t0\t0.01
+     2\t4.95005\t0\t0.01
+
+Measurement: i_v1
+  step\tAVG(i(v1))\tFROM\tTO
+     1\t-0.000454545\t0\t0.01
+     2\t-4.995e-06\t0\t0.01
+"""
+
+
+def test_reads_ltspice_log_and_reports_adc_and_sketch_value():
+    steps, vals = spice.parse_ltspice_log(LT_LOG)
+    assert steps == ["1000", "1e+06"] and vals["v_a0"] == [0.454545, 4.95005]
+    res = spice.from_wiring(SPEC, _src())
+    rep = spice.report(res, {"simulator": "LTspice", "steps": ["1k", "1Meg"], "param": "Rsoil", "values": vals}, _src())
+    wet, dry = rep["rows"]
+    assert wet["A0 analogRead"] == 93 and dry["A0 analogRead"] == 1013
+    assert wet["sketch value"] == 100 and dry["sketch value"] == 1      # map(raw, DRY_VALUE, WET_VALUE, 0, 100)
+    assert wet["pin D7 mA"] == 0.45 and rep["map_constants"] == ["DRY_VALUE", "WET_VALUE"]
+    assert "<polyline" in spice.chart(rep)
+
+
+def test_pin_overcurrent_is_warned():
+    spec = {"board": "uno", "parts": [{"id": "r", "type": "resistor", "ohms": 100, "a": "pin:9", "b": "pin:GND"}],
+            "steps": []}
+    res = spice.from_wiring(spec, "void setup(){pinMode(9,OUTPUT);digitalWrite(9,HIGH);} void loop(){}")
+    ref = next(p.ref for p in res.items if p.board)
+    rep = spice.report(res, {"simulator": "x", "steps": [], "values": {f"i_{ref.lower()}": [-0.05]}})
+    assert rep["warnings"] and "50.0 mA" in rep["warnings"][0]
+
+
+def test_ltspice_tool_simulates_when_ngspice_is_there(tmp_path, monkeypatch):
+    import arduino_mcp as m
+    d = tmp_path / "moisture_detector"
+    shutil.copytree(ROOT / "examples" / "moisture_detector", d)
+    (d / "wiring.json").write_text(json.dumps(SPEC))
+    monkeypatch.setattr(spice, "find_ltspice", lambda: None)
+    out = m.ltspice(str(d))
+    assert "LTspice schematic:" in out and (d / "moisture_detector.asc").exists()
+    if shutil.which("ngspice"):
+        assert "SIMULATION (ngspice)" in out and "1013" in out
+    else:
+        assert "no simulator" in out

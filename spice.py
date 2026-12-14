@@ -44,6 +44,7 @@ class Result:
     svg: str
     notes: list = field(default_factory=list)
     parts: int = 0
+    items: list = field(default_factory=list)   # the Part list
 
 
 def node(net: str) -> str:
@@ -155,7 +156,7 @@ def from_wiring(spec: dict, sketch_src: str = "", pins: dict | None = None, titl
             sh.parts.append(Part("R", sh._ref("R"), p, "GND", "100Meg", f"pin {p} input", board=True))
     if not any(p.board for p in sh.parts) and not sh.parts:
         raise ValueError("nothing to draw: the wiring has no parts")
-    return Result(_cir(sh), _asc(sh), _svg(sh, spec), notes, len(sh.parts))
+    return Result(_cir(sh), _asc(sh), _svg(sh, spec), notes, len(sh.parts), list(sh.parts))
 
 
 def _kind(state) -> tuple:
@@ -180,8 +181,111 @@ def _cir(sh: Sheet) -> str:
         out.append(LED_MODEL)
     if sh.steps:
         out += [".param Rsoil=10k", sh.steps]
-    out += [_tran(sh), ".end"]
+    out += [_tran(sh), *_meas(sh), ".end"]
     return "\n".join(out) + "\n"
+
+
+def _meas(sh: Sheet) -> list[str]:
+    """Average voltage of every net and current out of every source: what Simulate reports."""
+    nets = sorted({n for p in sh.parts for n in (p.a, p.b) if n != "GND"}, key=str)
+    out = [f".meas TRAN V_{node(n)} AVG V({node(n)})" for n in nets]
+    out += [f".meas TRAN I_{p.ref} AVG I({p.ref})" for p in sh.parts if p.kind == "V"]   # < 0 = delivering
+    return out
+
+
+# ------------------------------------------------------------------ run a simulator
+
+def find_ltspice() -> str | None:
+    """LTspice on this PC (env LTSPICE, the usual install folders), else None."""
+    import os
+    import shutil
+    cands = [os.environ.get("LTSPICE", "")]
+    for base in (os.environ.get("LOCALAPPDATA", ""), os.environ.get("ProgramFiles", r"C:\Program Files"),
+                 os.environ.get("ProgramFiles(x86)", "")):
+        if base:
+            cands += [os.path.join(base, "Programs", "ADI", "LTspice", "LTspice.exe"),
+                      os.path.join(base, "ADI", "LTspice", "LTspice.exe"),
+                      os.path.join(base, "LTC", "LTspiceXVII", "XVIIx64.exe")]
+    cands += ["/Applications/LTspice.app/Contents/MacOS/LTspice", shutil.which("ltspice") or ""]
+    return next((c for c in cands if c and os.path.isfile(c)), None)
+
+
+def _num(x: str) -> float | None:
+    try:
+        return float(x)
+    except ValueError:
+        return None
+
+
+def parse_ltspice_log(text: str) -> tuple[list[str], dict]:
+    """LTspice .log -> (step values, {measure: [value per step]}). Works with and without .step."""
+    steps = re.findall(r"\.step\s+\w+=(\S+)", text, re.I)
+    res = {}
+    for m in re.finditer(r"Measurement:\s*(\w+)\s*\n\s*step\s+[^\n]*\n((?:\s*\d+\s+\S+[^\n]*\n?)+)", text, re.I):
+        res[m.group(1).lower()] = [_num(l.split()[1]) for l in m.group(2).strip().splitlines()]
+    for m in re.finditer(r"^(\w+):\s*AVG\([^)]*\)\s*=\s*(\S+)", text, re.I | re.M):   # no .step
+        res.setdefault(m.group(1).lower(), [_num(m.group(2))])
+    return steps, res
+
+
+def run(cir_path, timeout: float = 60) -> dict:
+    """Simulate NAME.cir in the background (no window): LTspice if installed, else ngspice.
+    Returns {simulator, steps: [..], param, values: {measure: [..]}} or {error}."""
+    import os
+    import shutil
+    import subprocess
+    from pathlib import Path
+    cir = Path(cir_path)
+    text = cir.read_text(encoding="utf-8")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    lt = find_ltspice()
+    if lt:
+        try:
+            subprocess.run([lt, "-b", str(cir)], cwd=str(cir.parent), capture_output=True, timeout=timeout,
+                           stdin=subprocess.DEVNULL, creationflags=flags)
+        except subprocess.TimeoutExpired:
+            return {"error": f"LTspice did not finish in {timeout:.0f} s", "simulator": "LTspice"}
+        log = cir.with_suffix(".log")
+        if not log.exists():
+            return {"error": "LTspice wrote no .log", "simulator": "LTspice"}
+        raw = log.read_bytes()
+        txt = raw.decode("utf-16-le", "replace") if raw[1:2] == b"\x00" else raw.decode("utf-8", "replace")
+        if re.search(r"^Error", txt, re.M):
+            return {"error": txt.strip()[:500], "simulator": "LTspice"}
+        steps, vals = parse_ltspice_log(txt)
+        return {"simulator": "LTspice", "steps": steps, "param": _param(text), "values": vals}
+    ng = shutil.which("ngspice")
+    if not ng:
+        return {"error": "no simulator found: install LTspice (free, analog.com/ltspice) or ngspice"}
+    m = re.search(r"^\.step\s+param\s+(\w+)\s+list\s+(.+)$", text, re.M | re.I)
+    steps = m.group(2).split() if m else [""]
+    vals = {}
+    for st in steps:
+        t = text
+        if m:
+            t = t.replace(m.group(0), f"* {m.group(0)}")
+            t = re.sub(rf"^\.param\s+{m.group(1)}=\S+", f".param {m.group(1)}={st}", t, flags=re.M | re.I)
+        tmp = cir.with_name(cir.stem + "_ng.cir")
+        tmp.write_text(t, encoding="utf-8")
+        try:
+            out = subprocess.run([ng, "-b", str(tmp)], capture_output=True, text=True, timeout=timeout,
+                                 stdin=subprocess.DEVNULL, creationflags=flags).stdout
+        finally:
+            tmp.unlink(missing_ok=True)
+        for k, v in re.findall(r"^(\w+)\s*=\s*([-+\d.eE]+)", out, re.M):
+            if k.lower().startswith(("v_", "i_")):
+                vals.setdefault(k.lower(), []).append(_num(v))
+    return {"simulator": "ngspice", "steps": [s for s in steps if s], "param": _param(text), "values": vals}
+
+
+def _param(text: str) -> str:
+    m = re.search(r"^\.step\s+param\s+(\w+)", text, re.M | re.I)
+    return m.group(1) if m else ""
+
+
+def adc(volts: float, vref: float = 5.0) -> int:
+    """What analogRead() returns for this voltage (10-bit, 5 V reference)."""
+    return max(0, min(1023, round(volts / vref * 1023)))
 
 
 # LTspice symbol pin offsets (rotation R0): (top / + / anode), (bottom / - / cathode)
@@ -329,5 +433,97 @@ def _svg(sh: Sheet, spec: dict) -> str:
         s.append(f'<text x="{x1 + 8}" y="{y + 228}" class="p">{escape(grp)}</text>')
     s.append(f'<text x="30" y="{H - 14}" class="p">Same net name = same wire. '
              f'Simulate: open the .asc in LTspice and press Run.</text>')
+    s.append("</svg>")
+    return "".join(s)
+
+
+# ------------------------------------------------------------------ results for people
+
+def sketch_map(src: str):
+    """The sketch's map(raw, A, B, C, D) with its constants, as a function raw -> value, or None."""
+    clean = re.sub(r"//[^\n]*|/\*.*?\*/", "", src or "", flags=re.S)
+    consts = {m.group(1): float(m.group(2)) for m in re.finditer(
+        r"\b(?:const\s+)?(?:int|long|float|byte|unsigned\s+int)\s+(\w+)\s*=\s*(-?\d+(?:\.\d+)?)\s*;", clean)}
+    m = re.search(r"(constrain\s*\(\s*)?map\s*\(\s*\w+\s*,\s*(\w+)\s*,\s*(\w+)\s*,\s*(\w+)\s*,\s*(\w+)\s*\)", clean)
+    if not m:
+        return None
+    try:
+        a, b, c, d = (consts[t] if t in consts else float(t) for t in m.group(2, 3, 4, 5))
+    except ValueError:
+        return None
+    if a == b:
+        return None
+
+    def f(x):
+        y = int((x - a) * (d - c) / (b - a) + c)   # Arduino map() is integer math
+        return int(max(min(c, d), min(max(c, d), y))) if m.group(1) else y
+    names = [t for t in m.group(2, 3) if t in consts]
+    return f, names
+
+
+def report(res: Result, sim: dict, src: str = "") -> dict:
+    """Simulation -> rows a person reads: per step, each Arduino input's volts, analogRead() value and
+    what the sketch's map() makes of it; each Arduino output's current (warn over 20 mA)."""
+    if sim.get("error"):
+        return {"error": sim["error"], "simulator": sim.get("simulator", "")}
+    vals = sim.get("values", {})
+    steps = sim.get("steps") or [""]
+    inputs = [p.a for p in res.items if p.board and p.value == "100Meg"]
+    outputs = [p for p in res.items if p.board and p.kind == "V"]
+    mp = sketch_map(src)
+    rows, warn = [], []
+    for k, st in enumerate(steps):
+        row = {"step": st}
+        for n in inputs:
+            v = (vals.get(f"v_{node(n).lower()}") or [None] * len(steps))[k]
+            if v is None:
+                continue
+            row[f"{n} volts"] = round(v, 3)
+            row[f"{n} analogRead"] = adc(v)
+            if mp:
+                row["sketch value"] = mp[0](adc(v))
+        for p in outputs:
+            i = (vals.get(f"i_{p.ref.lower()}") or [None] * len(steps))[k]
+            if i is None:
+                continue
+            ma = round(-i * 1000, 2)
+            row[f"pin {p.a} mA"] = ma
+            if ma > 20 and p.a.upper() not in POWER:
+                warn.append(f"Pin {p.a} supplies {ma} mA" + (f" at {sim.get('param')}={st}" if st else "")
+                            + ": an Arduino pin should stay under 20 mA (40 mA destroys it).")
+        rows.append(row)
+    return {"simulator": sim.get("simulator", ""), "param": sim.get("param", ""), "rows": rows,
+            "warnings": sorted(set(warn)), "map_constants": mp[1] if mp else []}
+
+
+def chart(rep: dict) -> str:
+    """SVG line chart: each input pin's volts over the steps."""
+    rows = rep.get("rows") or []
+    keys = [k for k in (rows[0] if rows else {}) if k.endswith(" volts")]
+    if not rows or not keys:
+        return ""
+    W, H, L, B = 620, 300, 60, 50
+    n = len(rows)
+    xs = [L + (W - L - 30) * (k / max(1, n - 1)) for k in range(n)]
+    def y(v): return H - B - (H - B - 30) * (v / 5.0)
+    s = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
+         f'style="background:#fff;font:13px system-ui,sans-serif">']
+    for v in range(6):
+        s.append(f'<line x1="{L}" x2="{W - 20}" y1="{y(v)}" y2="{y(v)}" stroke="#e5e7eb"/>'
+                 f'<text x="{L - 8}" y="{y(v) + 4}" text-anchor="end" fill="#555">{v} V</text>')
+    for k, r in enumerate(rows):
+        s.append(f'<text x="{xs[k]}" y="{H - B + 20}" text-anchor="middle" fill="#555">{escape(str(r["step"]))}</text>')
+    s.append(f'<text x="{(L + W) / 2}" y="{H - 8}" text-anchor="middle" fill="#333">'
+             f'{escape(rep.get("param") or "")} (wet → dry)</text>')
+    colors = ["#2563eb", "#dc2626", "#16a34a", "#9333ea"]
+    for j, key in enumerate(keys):
+        pts = " ".join(f"{xs[k]:.1f},{y(r[key]):.1f}" for k, r in enumerate(rows) if key in r)
+        c = colors[j % 4]
+        s.append(f'<polyline points="{pts}" fill="none" stroke="{c}" stroke-width="3"/>')
+        for k, r in enumerate(rows):
+            if key in r:
+                s.append(f'<circle cx="{xs[k]:.1f}" cy="{y(r[key]):.1f}" r="5" fill="{c}"/>'
+                         f'<text x="{xs[k]:.1f}" y="{y(r[key]) - 10:.1f}" text-anchor="middle" fill="{c}">{r[key]:.2f}</text>')
+        s.append(f'<text x="{L + 10 + j * 140}" y="20" fill="{c}" font-weight="600">V({escape(key.split()[0])})</text>')
     s.append("</svg>")
     return "".join(s)
