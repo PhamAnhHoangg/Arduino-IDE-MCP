@@ -2086,7 +2086,7 @@ def library(name: str = "", filter: str = "", search: str = "", lock: str = "", 
 
 def _ide_open_wait() -> float:
     """The first IDE start after the add-on was (re)installed unpacks it and can take ~2-3 min."""
-    mark = Path.home() / ".arduinoIDE" / "plugins" / "arduino-mcp-dashboard" / ".fresh"
+    mark = Path.home() / ".arduinoIDE" / "plugins" / ".arduino-mcp-fresh"
     if mark.exists():
         try:
             mark.unlink()
@@ -2097,17 +2097,40 @@ def _ide_open_wait() -> float:
 
 
 def _install_ide_addon() -> str:
-    """Copy the Project dashboard add-on (ide-extension/, a VS Code extension) into Arduino IDE 2's
-    user plugin folder. It loads the next time the IDE starts; this never restarts the IDE."""
-    import shutil
+    """Install the Project dashboard add-on (ide-extension/, a VS Code extension) into Arduino IDE 2:
+    a .vsix file in ~/.arduinoIDE/plugins (the place the IDE loads .vsix add-ons from, like the
+    LittleFS uploader). It loads the next time the IDE starts; this never restarts the IDE."""
+    import json, shutil, zipfile
     src = Path(__file__).resolve().parent / "ide-extension"
-    dst = Path.home() / ".arduinoIDE" / "plugins" / "arduino-mcp-dashboard"
+    plugins = Path.home() / ".arduinoIDE" / "plugins"
     if not (src / "package.json").exists():
         return f"Add-on files not found in {src}."
-    dst.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(src, dst / "extension", dirs_exist_ok=True)
-    (dst / ".fresh").write_text("first IDE start after install is slow")
-    _step(f"copied the dashboard add-on to {dst}")
+    plugins.mkdir(parents=True, exist_ok=True)
+    old = plugins / "arduino-mcp-dashboard"  # 0.15.0 copied an unpacked folder, which the IDE ignores
+    if (old / "extension" / "package.json").exists() and "arduinoMcp.dashboard" in (
+            old / "extension" / "package.json").read_text(encoding="utf-8", errors="replace"):
+        shutil.rmtree(old, ignore_errors=True)
+    pkg = json.loads((src / "package.json").read_text(encoding="utf-8"))
+    dst = plugins / "arduino-mcp-dashboard.vsix"
+    manifest = (f'<?xml version="1.0" encoding="utf-8"?><PackageManifest Version="2.0.0" '
+                f'xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011"><Metadata>'
+                f'<Identity Language="en-US" Id="{pkg["name"]}" Version="{pkg["version"]}" '
+                f'Publisher="{pkg["publisher"]}"/><DisplayName>{pkg["displayName"]}</DisplayName>'
+                f'</Metadata><Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/>'
+                f'</Installation><Dependencies/><Assets><Asset Type="Microsoft.VisualStudio.Code.Manifest" '
+                f'Path="extension/package.json" Addressable="true"/></Assets></PackageManifest>')
+    types = ('<?xml version="1.0" encoding="utf-8"?><Types xmlns="http://schemas.openxmlformats.org/'
+             'package/2006/content-types"><Default Extension=".json" ContentType="application/json"/>'
+             '<Default Extension=".js" ContentType="application/javascript"/><Default Extension=".vsixmanifest" '
+             'ContentType="text/xml"/></Types>')
+    with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", types)
+        z.writestr("extension.vsixmanifest", manifest)
+        for f in sorted(src.rglob("*")):
+            if f.is_file():
+                z.write(f, "extension/" + f.relative_to(src).as_posix())
+    (plugins / ".arduino-mcp-fresh").write_text("first IDE start after install is slow")
+    _step(f"installed the dashboard add-on as {dst}")
     running = bool(_ide_windows()) if os.name == "nt" else False
     return (f"ADDON INSTALLED: {dst}. Arduino IDE shows a 'Project dashboard' button in its bottom bar "
             f"after it restarts" + (" (it is running now: ask the user before closing it; unsaved "

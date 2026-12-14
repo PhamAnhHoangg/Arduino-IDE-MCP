@@ -254,8 +254,12 @@ def test_ide_addon_installs_into_arduino_ide_plugins(tmp_path, monkeypatch):
     import arduino_mcp as m
     monkeypatch.setattr(m.Path, "home", lambda: tmp_path)
     out = m._install_ide_addon()
-    pkg = tmp_path / ".arduinoIDE" / "plugins" / "arduino-mcp-dashboard" / "extension" / "package.json"
-    assert "ADDON INSTALLED" in out and pkg.exists() and "arduinoMcp.dashboard" in pkg.read_text()
+    import zipfile
+    vsix = tmp_path / ".arduinoIDE" / "plugins" / "arduino-mcp-dashboard.vsix"
+    z = zipfile.ZipFile(vsix)
+    assert "ADDON INSTALLED" in out and "arduinoMcp.dashboard" in z.read("extension/package.json").decode()
+    assert {"extension.vsixmanifest", "extension/extension.js"} <= set(z.namelist())
+    assert not (tmp_path / ".arduinoIDE" / "plugins" / "arduino-mcp-dashboard").exists()
 
 
 def test_panel_can_pop_out_full_screen():

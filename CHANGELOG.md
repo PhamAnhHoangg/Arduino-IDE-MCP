@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.15.2
+- Fix: Arduino IDE skipped the add-on (0.15.0 copied an unpacked folder). It now installs as a real `.vsix` file in `~/.arduinoIDE/plugins/`, the place Arduino IDE 2 loads add-ons from, and removes the old folder. The command is also in Ctrl+Shift+P as "Arduino MCP: Project dashboard".
+
 ## 0.15.1
 - Fix: the in-chat panel's script had a broken line (0.15.0), so the pop-out panel could stay blank.
 - The first Arduino IDE start after installing the add-on waits up to 4 minutes (it unpacks the add-on).
