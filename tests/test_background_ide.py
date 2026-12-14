@@ -176,3 +176,19 @@ def test_new_ide_window_goes_behind_without_taking_focus():
     src = (Path(__file__).resolve().parent.parent / "arduino_mcp.py").read_text(encoding="utf-8")
     calls = [l for l in src.splitlines() if ".SetWindowPos(" in l]
     assert calls and all("0x213" in l for l in calls)  # NOMOVE|NOSIZE|NOACTIVATE|NOOWNERZORDER
+
+
+def test_show_page_serves_only_plugin_pages(tmp_path, monkeypatch):
+    import arduino_mcp as m
+    monkeypatch.setattr(m, "SCRATCH", tmp_path / "sk")
+    (tmp_path / "sk" / "a").mkdir(parents=True)
+    page = tmp_path / "sk" / "a" / "a_parts.html"
+    page.write_text("<html>hi</html>")
+    other = tmp_path / "secret.html"
+    other.write_text("<html>no</html>")
+    assert "PAGE: " in m.show_page(str(page)) and m.page_html(str(page)) == "<html>hi</html>"
+    assert "PAGE: " not in m.show_page(str(other)) and m.page_html(str(other)).startswith("Not a page")
+    assert m.page_html(str(tmp_path / "sk" / "a" / "x.txt")).startswith("Not a page")
+    m._open_page(other)            # a page the plugin wrote elsewhere (not opened) is allowed
+    assert m.page_html(str(other)) == "<html>no</html>"
+    assert "ext-apps@" in m._PAGE_HTML and "page_html" in m._PAGE_HTML

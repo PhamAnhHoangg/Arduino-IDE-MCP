@@ -1817,6 +1817,11 @@ def _open_page(target, suffix: str = "") -> bool:
     want, so no tab pops up over their work. Later runs rewrite the same file (reload the tab).
     ARDUINO_MCP_BROWSER=1: open each page in the browser, but only the first time for that file."""
     key = str(target)
+    if "://" not in key and not suffix:
+        try:
+            _UI_PAGES.add(str(Path(key).resolve()))
+        except Exception:
+            pass
     if os.environ.get("ARDUINO_MCP_BROWSER") != "1":
         _step(f"page ready, not opened (open it when you want): {key}")
         return False
@@ -2775,6 +2780,70 @@ def _strip_titles(o):
 
 for _t in mcp._tool_manager.list_tools():  # drop auto "title" fields: pure token waste
     _strip_titles(_t.parameters)
+
+
+
+# ================================================================ pages inside the Claude chat (MCP Apps)
+
+PAGE_UI = "ui://arduino/page"
+_UI_PAGES: set[str] = set()   # pages this server wrote: the only files show_page will serve
+_PAGE_HTML = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">
+<style>html,body{margin:0;padding:0}#f{width:100%;height:760px;border:0;display:block}
+#m{font:14px system-ui,sans-serif;padding:12px;color:#888}</style></head><body>
+<div id="m">Loading the page...</div><iframe id="f" sandbox="allow-scripts" hidden></iframe>
+<script type="module">
+import { App } from "https://unpkg.com/@modelcontextprotocol/ext-apps@1.7.5/dist/src/app-with-deps.js";
+const app = new App({ name: "Arduino page", version: "1.0.0" });
+const m = document.getElementById("m"), f = document.getElementById("f");
+app.ontoolresult = async (r) => {
+  const text = (r.content || []).map(c => c.text || "").join("\\n");
+  const hit = text.match(/^PAGE: (.+\\.html)\\s*$/m);
+  if (!hit) { m.textContent = "No page to show."; return; }
+  try {
+    const got = await app.callServerTool({ name: "page_html", arguments: { path: hit[1] } });
+    const html = (got.content || []).map(c => c.text || "").join("");
+    if (!html.startsWith("<")) { m.textContent = html; return; }
+    f.srcdoc = html; f.hidden = false; m.remove();
+  } catch (e) { m.textContent = "Couldn't load the page: " + e; }
+};
+await app.connect();
+</script></body></html>"""
+
+
+@mcp.resource(PAGE_UI, name="Arduino page", mime_type="text/html;profile=mcp-app",
+              meta={"ui": {"csp": {"resourceDomains": ["https://unpkg.com"]}}})
+def _page_ui() -> str:
+    return _PAGE_HTML
+
+
+def _page_ok(path: str) -> Path | None:
+    p = Path(path).expanduser()
+    try:
+        p = p.resolve()
+    except Exception:
+        return None
+    if p.suffix.lower() != ".html" or not p.is_file():
+        return None
+    if str(p) in _UI_PAGES or SCRATCH.resolve() in p.parents:
+        return p
+    return None
+
+
+@mcp.tool(meta={"ui": {"resourceUri": PAGE_UI}})
+def show_page(path: str) -> str:
+    """Show a page this plugin made (wiring steps, parts/wiring dashboard, plot) inside the chat.
+    path: the .html path from a tool reply."""
+    p = _page_ok(path)
+    if not p:
+        return f"Can't show {path}: only .html pages this plugin made can be shown."
+    return f"Showing {p.name} in the chat (if this app can't show it, open the file).\nPAGE: {p}"
+
+
+@mcp.tool(meta={"ui": {"visibility": ["app"]}})
+def page_html(path: str) -> str:
+    """For the in-chat page view only: the page's HTML."""
+    p = _page_ok(path)
+    return p.read_text(encoding="utf-8", errors="replace") if p else "Not a page this plugin made."
 
 
 if __name__ == "__main__":

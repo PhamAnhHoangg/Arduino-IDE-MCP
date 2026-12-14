@@ -85,6 +85,8 @@ Paste code straight in (`code`) or point at a `.ino` file or sketch folder.
 Re-compiles are faster because each sketch keeps its build folder. The plugin
 also adds the `arduino-dev` skill, which teaches Claude this check, fix, test loop. A `library-update` skill updates your libraries when you ask ("update my libraries", or when the IDE says updates are available). A `forced-close-ide` skill closes a stuck Arduino IDE when you ask ("close the IDE"): only the IDE, never other apps. A `board-serial` skill finds your board and reads or sends serial ("what is my board printing"). A `wiring-guide` skill shows the 3D wiring steps and checks your pins ("how do I wire this"). A `live-plot` skill graphs or records sensor values ("graph my sensor").
 
+Pages show up **inside the Claude chat**: the 3D wiring steps, the parts and wiring dashboard and saved plots appear as a panel in the conversation (`show_page`, using [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)). The .html file is still written, for apps that can't show panels.
+
 Every sketch Claude writes explains itself: a header with the libraries it needs, the wiring, what it does and an index of which lines do what, plus a comment on each line. See [`examples/moisture_detector`](examples/moisture_detector/moisture_detector.ino).
 
 ### 3D wiring, one step at a time
@@ -523,7 +525,7 @@ Optional environment variables, added with `-e` in `claude mcp add`
 <summary><b>What is tested (early version)</b></summary>
 
 **Tested** (Linux, Python `mcp` 1.x, through a real MCP client):
-- The server starts and all 20 tools load.
+- The server starts and all 21 tools load (plus one the in-chat page view uses).
 - `falstad`: the face fan wiring and an LED circuit loaded on falstad.com in a real browser; the
   simulator ran them (LED 15 mA from 9 V through 470 ohm, fan motor spinning from the L293D's PWM output).
 - v0.11 tools with a **real arduino-cli 1.1.1 and a real AVR compiler** (Linux): `size`

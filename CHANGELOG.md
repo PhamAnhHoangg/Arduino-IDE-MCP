@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.0
+- **Pages inside the chat.** New tool `show_page`: the 3D wiring steps, the wiring dashboard and
+  saved plots show as an interactive panel right in the Claude conversation (MCP Apps), instead of
+  a file you have to find. The skills call it after making a page. Only pages this plugin made can
+  be shown; the .html file is still written for apps that can't show panels.
+
 ## 0.12.30
 - Wiring schematic: one part on several pins is drawn once, with every wire to it labelled by
   its pin name (e.g. AO, VCC in red) and one GND.
