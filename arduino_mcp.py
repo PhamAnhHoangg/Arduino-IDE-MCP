@@ -846,6 +846,15 @@ def _open_in_ide(ino: Path, force: bool = False, fqbn: str = "") -> str:
         _OPENED.add(str(ino))
         _step(f"opened {ino.name} in Arduino IDE")
         return f"Opened in Arduino IDE: {ino}"
+    try:
+        starting = bool(_ide_windows())
+    except Exception:
+        starting = False
+    if starting:  # an Arduino IDE window is up but still loading (slow first start, index download)
+        _step(f"Arduino IDE is still starting; {ino.name} will appear in it")
+        return (f"ARDUINO IDE STILL STARTING: its window is up but still loading; {ino.name} will appear "
+                f"in it by itself (first starts and index downloads can take minutes). Don't open it again. "
+                f"File: {ino}")
     ram = _free_ram_gb()
     _step(f"Arduino IDE showed no '{ino.stem}' window in time")
     return (f"ARDUINO IDE DID NOT OPEN (yet): no '{ino.stem}' window in time"

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.15.3
+- `ide open`: when the IDE window is up but still loading after the wait, say "still starting" instead of "did not open".
+
 ## 0.15.2
 - Fix: Arduino IDE skipped the add-on (0.15.0 copied an unpacked folder). It now installs as a real `.vsix` file in `~/.arduinoIDE/plugins/`, the place Arduino IDE 2 loads add-ons from, and removes the old folder. The command is also in Ctrl+Shift+P as "Arduino MCP: Project dashboard".
 
