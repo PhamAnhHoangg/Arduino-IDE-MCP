@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.3
+- The simulation cache moved to a hidden `.arduino-mcp/` folder, so Arduino IDE no longer opens it as a tab.
+- IDE add-on 0.3.2: the button row no longer covers the dashboard title.
+- Confirmed on Hai's PC: add-on 0.3.1 loads (Projects, Project dashboard, Wiring OK in the bottom bar, all dashboard buttons).
+
 ## 0.18.2
 - Fix: IDE add-on 0.3.0 made Arduino IDE 2.3 hang at start on a blank window (its own "Arduino
   projects" sidebar). Add-on 0.3.1 has no sidebar; a **Projects** button in the bottom bar (and

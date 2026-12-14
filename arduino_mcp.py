@@ -3075,7 +3075,11 @@ def _simulate(cir: Path, res, src: str) -> dict | None:
     import spice
     if os.environ.get("ARDUINO_MCP_SIM", "1") == "0":
         return None
-    cache = cir.with_name(cir.stem + "_sim.json")
+    cache = cir.parent / ".arduino-mcp" / (cir.stem + "_sim.json")   # hidden: the IDE opens root .json as tabs
+    cache.parent.mkdir(exist_ok=True)
+    old_cache = cir.with_name(cir.stem + "_sim.json")   # 0.18.0-0.18.2 kept it next to the sketch
+    if old_cache.exists():
+        old_cache.unlink()
     h = hashlib.sha1(res.cir.encode() + src.encode()).hexdigest()
     try:
         old = _json.loads(cache.read_text(encoding="utf-8"))

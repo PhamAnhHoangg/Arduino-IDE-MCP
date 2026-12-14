@@ -73,7 +73,7 @@ function hint(name) {
 <h2>No dashboard for ${name} yet</h2><p>Click <b>Check wiring</b> above, or ask Claude: <b>"show my ${name}"</b>.</p></body></html>`;
 }
 
-const BAR = `<div id="mcpbar" style="position:sticky;top:0;z-index:99;display:flex;gap:6px;align-items:center;flex-wrap:wrap;
+const BAR = `<div id="mcpbar" style="position:relative;z-index:99;display:flex;gap:6px;align-items:center;flex-wrap:wrap;
 padding:6px 10px;background:#0b1226;border-bottom:1px solid #2a3560;font:13px system-ui,sans-serif">
 <button data-a="check">Check wiring</button><button data-a="compile">Compile</button>
 <button data-a="upload">Upload</button><button data-a="plot">Live plot (20 s)</button>
