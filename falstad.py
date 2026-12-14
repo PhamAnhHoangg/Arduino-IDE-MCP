@@ -255,7 +255,7 @@ def _board_pin(p: str) -> str:
 
 
 def sketch_pins(src: str) -> tuple[dict, set]:
-    """Guess each pin's state from the sketch: first digitalWrite/analogWrite wins.
+    """Guess each pin's state from the sketch: HIGH if it is ever written HIGH, PWM at its strongest.
     Returns ({'D10': 'pwm:128', 'D9': 'high'}, {input pins})."""
     if not src:
         return {}, set()
@@ -274,6 +274,9 @@ def sketch_pins(src: str) -> tuple[dict, set]:
     for m in re.finditer(r"pinMode\s*\(\s*(\w+)\s*,\s*(INPUT\w*)\s*\)", src):
         if pin(m.group(1)):
             inputs.add(pin(m.group(1)))
+    for m in re.finditer(r"(?:analogRead|digitalRead)\s*\(\s*(\w+)\s*\)", src):   # read = input
+        if pin(m.group(1)):
+            inputs.add(pin(m.group(1)))
     for m in re.finditer(r"\.attach\s*\(\s*(\w+)", src):     # Servo: 50 Hz pulses, ~1.5 ms
         if pin(m.group(1)):
             states.setdefault(pin(m.group(1)), "servo")
@@ -285,14 +288,16 @@ def sketch_pins(src: str) -> tuple[dict, set]:
         if m.group(1) == "analogWrite":   # the strongest speed/brightness the sketch uses
             n = int(names.get(val, val)) if str(names.get(val, val)).isdigit() else 200
             pwm[p] = max(pwm.get(p, 0), n)
-        elif p not in states:
+        elif states.get(p) != "high":   # written HIGH anywhere: show the switched-on state
             states[p] = "low" if val in ("LOW", "0", "false") else "high"
     for p, n in pwm.items():
         states[p] = "high" if n >= 255 else f"pwm:{n}"
     return states, inputs
 
 
-def from_wiring(spec: dict, sketch_src: str = "", pins: dict | None = None, title: str = "") -> Result:
+def from_wiring(spec: dict, sketch_src: str = "", pins: dict | None = None, title: str = "",
+                sheet=None) -> Result:
+    """sheet: another drawing with the same two/source/rail methods (spice.Sheet uses this)."""
     parts = {p.get("id"): p for p in spec.get("parts", [])}
     nets = _Nets()
     notes = []
@@ -387,7 +392,7 @@ def from_wiring(spec: dict, sketch_src: str = "", pins: dict | None = None, titl
     def net_of(key) -> str:
         return name[nets.find(key)]
 
-    sh = Sheet(title or spec.get("title", "Circuit"))
+    sh = sheet or Sheet(title or spec.get("title", "Circuit"))
     count = 0
     supply_v = {}
 
@@ -485,6 +490,11 @@ def from_wiring(spec: dict, sketch_src: str = "", pins: dict | None = None, titl
                 continue
             elif t in ("generic", "sensor"):
                 terms = [str(x) for x in p.get("terms", [])]
+                if hasattr(sh, "sensor"):   # spice: a real model with its signal pins
+                    tn = {x: net(f"{pid}.{x}") for x in terms if f"{pid}.{x}" in nets.up}
+                    if tn and sh.sensor(lab or pid, tn):
+                        count += 1
+                    continue
                 vcc = next((x for x in terms if x.upper() in ("VCC", "V+", "5V", "VIN", "+")), None)
                 g = next((x for x in terms if x.upper() in ("GND", "-")), None)
                 if not (vcc and g and f"{pid}.{vcc}" in nets.up and f"{pid}.{g}" in nets.up):
@@ -502,7 +512,7 @@ def from_wiring(spec: dict, sketch_src: str = "", pins: dict | None = None, titl
     if not count:
         raise ValueError("nothing to simulate: the wiring has no parts Falstad can draw")
     text = sh.text()
-    return Result(text, link(text), notes, count)
+    return Result(text, link(text) if sheet is None else "", notes, count)
 
 
 def _l293d(p, nets, node, net, level, supply_v, sh, notes) -> int:

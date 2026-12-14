@@ -2575,6 +2575,26 @@ def pin_check(sketch_path: str = "", code: str = "", wiring: str = "", fqbn: str
 
 
 @tool
+def ltspice(sketch_path: str) -> str:
+    """Professional schematic + circuit simulation files from the project's wiring.json: NAME.asc
+    (LTspice schematic, press Run), NAME.cir (SPICE netlist: LTspice, ngspice, KiCad, Qucs-S) and
+    NAME_schematic.svg (EE-style drawing). Arduino OUTPUT pins = sources, INPUT pins = 100M loads;
+    soil probes are stepped wet..dry. Also shown in the dashboard's Pro schematic tab."""
+    sk = Sketch(sketch_path)
+    try:
+        src = sk.ino.read_text(encoding="utf-8", errors="replace")
+        pro = _spice_files(sk, src)
+    finally:
+        sk.cleanup()
+    if not pro:
+        return f"NO WIRING: {sk.src_dir} has no wiring.json (make one with wiring_steps first)."
+    f, res = pro["files"], pro["res"]
+    notes = "".join(f"\n- {n}" for n in res.notes)
+    return (f"LTSPICE: {res.parts} parts\nLTspice schematic: {f['asc']}\nSPICE netlist: {f['cir']}\n"
+            f"Drawing: {f['svg']}\nNETLIST:\n{res.cir}" + (f"NOTES:{notes}" if notes else ""))
+
+
+@tool
 def falstad(sketch_path: str = "", wiring: str = "", circuit: list[dict] = [], pins: dict = {},
             title: str = "", open_page: bool = True) -> str:
     """Electronics view: build the circuit for the Falstad simulator (falstad.com/circuit) and open
@@ -3025,9 +3045,51 @@ def _page_ok(path: str) -> Path | None:
 
 
 
+def _spice_files(sk: "Sketch", src: str) -> dict | None:
+    """Pro schematic (SVG) + LTspice .asc + SPICE .cir from the folder's wiring, or None."""
+    import spice
+    spec, _ = _wiring_for(sk, "")
+    if not spec:
+        return None
+    res = spice.from_wiring(spec, src, title=sk.ino.stem)
+    stem = sk.ino.stem
+    files = {"asc": sk.src_dir / f"{stem}.asc", "cir": sk.src_dir / f"{stem}.cir",
+             "svg": sk.src_dir / f"{stem}_schematic.svg"}
+    files["asc"].write_text(res.asc, encoding="utf-8")
+    files["cir"].write_text(res.cir, encoding="utf-8")
+    files["svg"].write_text(res.svg, encoding="utf-8")
+    _step(f"wrote {files['asc'].name}, {files['cir'].name}, {files['svg'].name}")
+    return {"res": res, "files": files, "stem": stem}
+
+
+def _pro_pane(pro: dict, e) -> str:
+    import base64
+    res, files, stem = pro["res"], pro["files"], pro["stem"]
+
+    def dl(kind, label):
+        b64 = base64.b64encode(files[kind].read_bytes()).decode()
+        return (f'<a class="dl" download="{e(files[kind].name)}" href="data:text/plain;base64,{b64}">'
+                f'{label}</a>')
+    stepped = ".step param Rsoil" in res.cir
+    notes = "".join(f"<li>{e(n)}</li>" for n in res.notes)
+    return (f'<div class="svgbox">{res.svg}</div>'
+            f'<div class="dls">{dl("asc", "Download LTspice schematic (.asc)")}'
+            f'{dl("cir", "Download SPICE netlist (.cir)")}{dl("svg", "Download drawing (.svg)")}</div>'
+            f'<h3>Test it in LTspice</h3><pre>1. Open {e(files["asc"].name)} in LTspice (free, analog.com/ltspice).\n'
+            f'2. Press Run (the running man).\n3. Click a wire (for example A0) to plot its voltage.'
+            + ("\n   You get one curve per soil wetness: wet 1k ohm (low A0) .. dry 1M ohm (high A0)."
+               if stepped else "")
+            + f'\nThe .cir also runs in ngspice, Qucs-S, KiCad and PSpice (ngspice has no .step: '
+            f'set Rsoil by hand).\nArduino pins: OUTPUT = voltage source, INPUT = 100 Mohm load.\n'
+            f'Files: {e(str(files["asc"].parent))}</pre>'
+            + (f"<h3>Notes</h3><ul>{notes}</ul>" if notes else "")
+            + f'<h3>Netlist</h3><pre>{e(res.cir)}</pre>')
+
+
 def _dashboard(folder: Path) -> Path:
     """One page for a whole project, with tabs: Overview (what it does, board, libraries, pin table,
-    checks), Wiring (3D steps), Schematic & parts, Code. Written next to the sketch."""
+    checks), Wiring (3D steps), Simple schematic & parts, Pro schematic + LTspice, Code. Written
+    next to the sketch."""
     import html as _h
     e = _h.escape
     sk = Sketch(str(folder))
@@ -3047,13 +3109,20 @@ def _dashboard(folder: Path) -> Path:
                 wiring_steps.__wrapped__(sketch_path=str(sk.ino))
             except Exception as ex:
                 _step(f"wiring steps skipped: {ex}")
-        for label, pat in (("Wiring", "*_wiring_steps.html"), ("Schematic & parts", "*_parts.html")):
-            if label == "Schematic & parts":
+        for label, pat in (("Wiring", "*_wiring_steps.html"), ("Simple schematic & parts", "*_parts.html")):
+            if label == "Simple schematic & parts":
                 _write_guide(sk, fqbn)
             pages = sorted(sk.src_dir.glob(pat))
             if pages:
                 tabs.append((label, pages[0]))
                 frames[label] = pages[0].read_text(encoding="utf-8", errors="replace")
+        try:
+            pro = _spice_files(sk, src)
+        except Exception as ex:
+            pro = None
+            _step(f"pro schematic skipped: {ex}")
+        if pro:
+            tabs.append(("Pro schematic + LTspice", None))
         tabs.append(("Code", None))
         ok = "no problems" in checks.splitlines()[0]
         head_line, rest = checks.splitlines()[0], checks.splitlines()[1:]
@@ -3072,6 +3141,8 @@ def _dashboard(folder: Path) -> Path:
                         f'<h3>What it does</h3><pre>{e(about)}</pre><h3>Pins and checks</h3><pre>{e(chr(10).join(rest))}</pre>')
             elif t == "Code":
                 body = f'<table class="code">{code_rows}</table>'
+            elif t.startswith("Pro schematic"):
+                body = _pro_pane(pro, e)
             else:
                 body = f'<iframe sandbox="allow-scripts" srcdoc="{e(frames[t], quote=True)}"></iframe>'
             panes.append(f'<section data-p="{k}"{"" if k == first else " hidden"}>{body}</section>')
@@ -3088,6 +3159,9 @@ nav button.on{{color:var(--fg);border-color:var(--acc)}}section{{padding:14px 18
 .card .sm{{font-size:12px;word-break:break-all}}.good{{border-left:4px solid #3ecf8e}}.bad{{border-left:4px solid #ff6b6b}}
 h3{{margin:16px 0 6px;font-size:14px;color:var(--mut)}}pre{{background:var(--card);border-radius:10px;padding:10px 12px;white-space:pre-wrap;margin:0}}
 iframe{{width:100%;height:max(640px,calc(100vh - 130px));border:0;border-radius:10px;background:#fff}}
+.svgbox{{background:#fff;border-radius:10px;padding:8px;overflow:auto}}.svgbox svg{{max-width:100%;height:auto}}
+.dls{{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}}.dl{{background:var(--card);color:var(--fg);padding:7px 12px;border-radius:8px;text-decoration:none;border:1px solid #3a4a85}}
+.dl:hover{{background:#2a3b75}}ul{{margin:0;padding-left:20px;color:var(--mut)}}
 .code{{border-collapse:collapse;font:12px ui-monospace,Consolas,monospace;width:100%}}
 .code td{{padding:0 8px;white-space:pre;vertical-align:top}}.code td:first-child{{color:var(--mut);text-align:right;user-select:none;width:1%}}
 </style></head><body><header><h1>{e(name)}</h1><div class="sub">{e(board)} · project dashboard</div></header>

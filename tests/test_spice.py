@@ -1,0 +1,68 @@
+"""Pro schematic + LTspice / SPICE files from wiring.json."""
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+import spice
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = {"board": "mega", "title": "moisture_detector", "parts": [
+    {"id": "soil", "type": "sensor", "label": "Soil moisture sensor", "terms": ["AO", "VCC", "GND"]},
+    {"id": "led", "type": "led", "label": "Built-in LED", "pin": "13", "builtin": True}],
+    "steps": [{"title": "VCC", "place": ["soil"], "wires": [["soil.VCC", "pin:7", "red"]]},
+              {"title": "AO", "wires": [["soil.AO", "pin:A0", "yellow"]]},
+              {"title": "GND", "wires": [["soil.GND", "pin:GND", "black"]]}]}
+
+
+def _src():
+    return (ROOT / "examples" / "moisture_detector" / "moisture_detector.ino").read_text()
+
+
+def test_moisture_netlist_models_pins_probe_and_builtin_led():
+    r = spice.from_wiring(SPEC, _src())
+    lines = r.cir.splitlines()
+    assert any(l.startswith("V") and " D7 0 5" in l for l in lines)        # pin 7 powers the sensor
+    assert any(" A0 0 {Rsoil}" in l for l in lines)                          # probe to GND
+    assert any(" D7 A0 10k" in l for l in lines)
+    assert any(" A0 0 100Meg" in l for l in lines)                           # A0 is an input, not a source
+    assert not any(l.startswith("V") and " A0 " in l for l in lines)
+    assert any(l.startswith("D1 D13_LED 0 LED_RED") for l in lines) and ".model LED_RED" in r.cir
+    assert ".step param Rsoil list" in r.cir and r.cir.rstrip().endswith(".end")
+    assert r.notes == []
+
+
+def test_asc_joins_parts_by_net_labels_on_symbol_pins():
+    r = spice.from_wiring(SPEC, _src())
+    asc = r.asc.splitlines()
+    assert asc[0] == "Version 4"
+    syms = [l for l in asc if l.startswith("SYMBOL ")]
+    assert len(syms) == r.parts
+    # every symbol pin gets a wire ending in a FLAG (net label); GND is LTspice's 0
+    assert sum(l.startswith("FLAG") for l in asc) == 2 * r.parts
+    assert "FLAG" in r.asc and " 0\n" in r.asc and "!.step param Rsoil" in r.asc
+    # resistor pins sit at (16,16)/(16,96) of the symbol origin
+    i = next(k for k, l in enumerate(asc) if l.startswith("SYMBOL res"))
+    x, y = map(int, asc[i].split()[2:4])
+    assert f"WIRE {x + 16} {y + 16} {x + 16} {y - 16}" in asc
+
+
+def test_svg_is_ee_style():
+    svg = spice.from_wiring(SPEC, _src()).svg
+    for want in ("U1  Arduino Mega 2560", "A0 (in)", "D7 (out)", "GND", "R soil", "Soil moisture sensor"):
+        assert want in svg, want
+
+
+@pytest.mark.skipif(not shutil.which("ngspice"), reason="ngspice not installed")
+def test_netlist_runs_in_ngspice(tmp_path):
+    cir = spice.from_wiring(SPEC, _src()).cir
+    out = {}
+    for rs in ("1k", "1Meg"):
+        t = cir.replace(".step param Rsoil list", "* step").replace(".param Rsoil=10k", f".param Rsoil={rs}")
+        t = t.replace(".end", ".control\nop\nprint v(a0)\n.endc\n.end")
+        (tmp_path / "t.cir").write_text(t)
+        r = subprocess.run(["ngspice", "-b", str(tmp_path / "t.cir")], capture_output=True, text=True, timeout=60)
+        out[rs] = float(next(l for l in r.stdout.splitlines() if l.startswith("v(a0)")).split("=")[1])
+    assert out["1k"] < 1 and out["1Meg"] > 4.5   # wet = low, dry = high, like the sketch expects

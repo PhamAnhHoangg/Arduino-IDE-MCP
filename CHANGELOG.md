@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.17.0
+- **Pro schematic + LTspice.** New dashboard tab next to the simple schematic: an EE-style drawing
+  (Arduino as chip U1 with pin numbers, parts with references and values R1 10k, GND symbols,
+  power arrows, net labels, dashed boxes for modules) plus downloadable `NAME.asc` (LTspice
+  schematic, press Run) and `NAME.cir` (SPICE netlist for LTspice, ngspice, KiCad, Qucs-S, PSpice).
+  New tool `ltspice` writes them (spice.py). Arduino OUTPUT pins are voltage sources, INPUT pins
+  100 Mohm loads; a soil probe is stepped from wet (1k) to dry (1M), so you see A0 for each.
+  Checked in ngspice: wet 0.45 V, dry 4.95 V on A0.
+- The simple schematic tab is now called "Simple schematic & parts".
+- Pin states from the sketch: `analogRead`/`digitalRead` pins count as inputs; a pin written HIGH
+  anywhere is shown HIGH (also in `falstad`).
+
 ## 0.16.2
 - Add-on updates now load: the installer removes the IDE's old unpacked copy (deployedPlugins), which the IDE otherwise keeps using; if the IDE is running, `ide close` removes it.
 

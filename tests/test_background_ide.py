@@ -245,7 +245,7 @@ def test_project_dashboard_has_all_tabs(tmp_path, monkeypatch):
     out = m.show_page("moisture detector")
     assert "moisture_detector_dashboard.html" in out
     html = (d / "moisture_detector_dashboard.html").read_text()
-    for tab in ("Overview", "Wiring", "Schematic &amp; parts", "Code", "Arduino Mega 2560", "SOIL MOISTURE DETECTOR"):
+    for tab in ("Overview", "Wiring", "Simple schematic &amp; parts", "Pro schematic + LTspice", "Code", "Arduino Mega 2560", "SOIL MOISTURE DETECTOR"):
         assert tab in html, tab
     assert "potentiometer" not in html and "Soil moisture sensor" in html
     assert "No project called" in m.show_page("no such thing")
