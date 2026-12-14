@@ -777,16 +777,65 @@ def _user_fullscreen() -> bool:
         return False
 
 
+def _ide_exe() -> str | None:
+    """Arduino IDE.exe: env ARDUINO_IDE, the .ino file association, the usual install folders."""
+    cands = [os.environ.get("ARDUINO_IDE", "")]
+    try:
+        import winreg
+        for key in (r"Arduino.ino\shell\open\command", r"Applications\Arduino IDE.exe\shell\open\command"):
+            try:
+                cmd = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, key)
+                m = re.match(r'\s*"([^"]+\.exe)"|\s*(\S+\.exe)', cmd or "", re.I)
+                if m:
+                    cands.append(m.group(1) or m.group(2))
+            except OSError:
+                pass
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.ino\UserChoice") as k:
+                prog = winreg.QueryValueEx(k, "ProgId")[0]
+            cmd = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, prog + r"\shell\open\command")
+            m = re.match(r'\s*"([^"]+\.exe)"|\s*(\S+\.exe)', cmd or "", re.I)
+            if m:
+                cands.append(m.group(1) or m.group(2))
+        except OSError:
+            pass
+    except ImportError:
+        pass
+    for base in (os.environ.get("LOCALAPPDATA", ""), os.environ.get("ProgramFiles", ""),
+                 os.environ.get("ProgramFiles(x86)", "")):
+        if base:
+            cands += [os.path.join(base, "Programs", "Arduino IDE", "Arduino IDE.exe"),
+                      os.path.join(base, "Arduino IDE", "Arduino IDE.exe")]
+    return next((c for c in cands if c and c.lower().endswith(".exe") and os.path.isfile(c)), None)
+
+
 def _start_ide(ino: Path) -> None:
-    """Windows: open the .ino with its linked app (Arduino IDE) through `cmd /c start`, with every
-    std handle on NUL. os.startfile let the IDE inherit this server's stdout pipe (the MCP channel
-    to Claude): the IDE wrote its log into it and crashed with "EPIPE: broken pipe" once Claude
-    restarted the server."""
-    # no /min: the IDE ignores it, and a minimized IDE would hide the live code and skip Verify;
-    # _KeepFocus is what keeps the user's window in front
+    """Windows: start Arduino IDE.exe directly with the sketch, its output going to a log file
+    (~/.arduinoIDE/logs/arduino-mcp-ide.log). Never this server's pipes: os.startfile let the IDE
+    inherit the MCP channel and it crashed with "EPIPE". Starting it through `cmd /c start` with NUL
+    handles sometimes left a blank IDE window for minutes (seen on Windows, IDE 2.3.11); the direct
+    start loads in seconds. `cmd /c start` is only the fallback when the exe isn't found."""
+    # no /min: the IDE ignores it; _KeepFocus is what keeps the user's window in front
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    exe = _ide_exe()
+    if exe:
+        log = Path.home() / ".arduinoIDE" / "logs" / "arduino-mcp-ide.log"
+        try:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            out = open(log, "ab")
+        except OSError:
+            out = subprocess.DEVNULL
+        try:
+            subprocess.Popen([exe, str(ino)], stdin=subprocess.DEVNULL, stdout=out, stderr=out, close_fds=True,
+                             cwd=str(Path(exe).parent),
+                             creationflags=0x00000008 | 0x00000200)   # DETACHED_PROCESS | NEW_PROCESS_GROUP
+            return
+        finally:
+            if out is not subprocess.DEVNULL:
+                out.close()   # the IDE has its own handle now
     subprocess.Popen(["cmd", "/c", "start", "", str(ino)], stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
-                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, creationflags=flags)
 
 
 def _open_in_ide(ino: Path, force: bool = False, fqbn: str = "") -> str:

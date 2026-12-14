@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.1
+- `ide open` starts Arduino IDE.exe directly (found from the .ino file link or the usual folders),
+  its output into ~/.arduinoIDE/logs/arduino-mcp-ide.log. Through `cmd /c start` the IDE sometimes
+  sat on a blank window for minutes; started directly it loads in seconds (tested on Hai's PC).
+- Ask Claude says plainly how to sign in when Claude Code isn't logged in yet.
+
 ## 0.19.0
 - **Ask Claude inside Arduino IDE** (add-on 0.4.0). An "Ask Claude" button (bottom bar and dashboard)
   opens a chat beside the code. It runs the Claude Code CLI on your PC in the background, in the

@@ -286,7 +286,7 @@ function ask(q) {
   const proc = cp.spawn(shell ? `"${claude}"` : claude, shell ? args.map((a) => `"${a.replace(/"/g, '\\"')}"`) : args,
     { cwd: folder, windowsHide: true, shell, env: process.env });
   chatProc = proc;
-  let buf = "", edited = false, gotText = false;
+  let buf = "", edited = false, gotText = false, loginNeeded = false;
   proc.stdout.on("data", (d) => {
     buf += d.toString("utf8");
     let i;
@@ -307,13 +307,20 @@ function ask(q) {
           }
         }
       }
-      if (ev.type === "result" && ev.is_error) chatPost({ done: true, ok: false, note: String(ev.result || "Claude stopped with an error.") });
+      if (ev.type === "result" && ev.is_error) {
+        const r = String(ev.result || "Claude stopped with an error.");
+        loginNeeded = /not logged in|\/login|log ?in/i.test(r);
+        chatPost({ done: true, ok: false, note: loginNeeded
+          ? "Claude Code isn't signed in on this PC yet. Once: open PowerShell, run  claude , type  /login , sign in in the browser, then  /exit . Then press Send again."
+          : r });
+      }
     }
   });
   let errTxt = "";
   proc.stderr.on("data", (d) => { errTxt += d.toString("utf8"); });
   proc.on("close", async (code) => {
     chatProc = null;
+    if (loginNeeded) return;
     if (code && !gotText) {
       chatPost({ done: true, ok: false, note: (errTxt.trim().split("\n").slice(-3).join("\n")) ||
         `Claude stopped (code ${code}). If it asks you to sign in, open Claude Code once in a terminal and log in.` });

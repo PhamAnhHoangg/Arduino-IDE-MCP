@@ -121,10 +121,21 @@ def test_ide_never_inherits_the_mcp_pipe(monkeypatch, tmp_path):
     import arduino_mcp as m
     got = []
     monkeypatch.setattr(m.subprocess, "Popen", lambda cmd, **kw: got.append((cmd, kw)))
+    monkeypatch.setattr(m, "_ide_exe", lambda: None)       # exe not found: cmd /c start fallback
     m._start_ide(tmp_path / "a b" / "x.ino")
     cmd, kw = got[0]
     assert cmd[:4] == ["cmd", "/c", "start", ""] and cmd[4].endswith("x.ino")
     assert all(kw[k] is m.subprocess.DEVNULL for k in ("stdin", "stdout", "stderr")) and kw["close_fds"]
+    # found: the exe itself, its output into a log file (never our pipes), detached
+    exe = tmp_path / "Arduino IDE.exe"
+    exe.write_text("")
+    monkeypatch.setattr(m, "_ide_exe", lambda: str(exe))
+    monkeypatch.setattr(m.Path, "home", lambda: tmp_path)
+    m._start_ide(tmp_path / "x" / "x.ino")
+    cmd, kw = got[1]
+    assert cmd == [str(exe), str(tmp_path / "x" / "x.ino")] and kw["stdin"] is m.subprocess.DEVNULL
+    assert kw["stdout"] is not m.subprocess.PIPE and kw["stdout"] is not None and kw["close_fds"]
+    assert kw["creationflags"] & 0x8 and (tmp_path / ".arduinoIDE" / "logs" / "arduino-mcp-ide.log").exists()
 
 
 def test_no_new_ide_window_over_a_full_screen_app(monkeypatch, tmp_path):
