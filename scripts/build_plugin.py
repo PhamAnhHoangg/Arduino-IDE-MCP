@@ -28,7 +28,7 @@ def main() -> int:
             if p.suffix.lower() not in (".png", ".jpg", ".gif", ".ico", ".zip", ".plugin"):
                 data = data.replace(b"\r\n", b"\n")
             info = zipfile.ZipInfo(p.relative_to(ROOT).as_posix(), date_time=(2020, 1, 1, 0, 0, 0))
-            info.compress_type, info.external_attr = zipfile.ZIP_DEFLATED, 0o644 << 16
+            info.compress_type, info.external_attr = zipfile.ZIP_STORED, 0o644 << 16  # no zlib: same bytes everywhere
             z.writestr(info, data)
     print(f"built {out.relative_to(ROOT)} v{version} ({len(paths)} files, {out.stat().st_size // 1024} KB)")
     return 0
