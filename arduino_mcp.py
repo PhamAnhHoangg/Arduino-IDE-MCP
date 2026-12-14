@@ -892,6 +892,13 @@ def _ide_exe() -> str | None:
     return hit
 
 
+# The IDE is Chromium: a window kept behind the user's (see _KeepFocus) counts as hidden, its timers
+# get throttled and Theia's frontend stalls at "Sync of N plugins" (blank window for minutes; seen on
+# Windows, IDE 2.3.11). These switches keep it loading in the background (9.6 s on Hai's PC).
+IDE_FLAGS = ["--disable-features=CalculateNativeWinOcclusion", "--disable-background-timer-throttling",
+             "--disable-renderer-backgrounding"]
+
+
 def _start_ide(ino: Path) -> None:
     """Windows: start Arduino IDE.exe directly with the sketch, its output going to a log file
     (~/.arduinoIDE/logs/arduino-mcp-ide.log). Never this server's pipes: os.startfile let the IDE
@@ -909,7 +916,7 @@ def _start_ide(ino: Path) -> None:
         except OSError:
             out = subprocess.DEVNULL
         try:
-            subprocess.Popen([exe, str(ino)], stdin=subprocess.DEVNULL, stdout=out, stderr=out, close_fds=True,
+            subprocess.Popen([exe, *IDE_FLAGS, str(ino)], stdin=subprocess.DEVNULL, stdout=out, stderr=out, close_fds=True,
                              cwd=str(Path(exe).parent),
                              creationflags=0x00000008 | 0x00000200)   # DETACHED_PROCESS | NEW_PROCESS_GROUP
             return

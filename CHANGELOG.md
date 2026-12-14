@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.19.3
+- Fix for the blank Arduino IDE window: the IDE is Chromium, and a window kept behind the user's own is treated as hidden and stops loading. `ide open` now starts it with `--disable-features=CalculateNativeWinOcclusion --disable-background-timer-throttling --disable-renderer-backgrounding`: on Hai's PC it opened in 9.6 s, behind the user's window, without taking focus.
+
 ## 0.19.2
 - Finds Arduino IDE.exe on more PCs: the .ino file link with any ProgId and an unquoted path with spaces, the Uninstall entry, or a running IDE; the path is remembered in ~/.arduinoIDE/arduino-mcp.json. (0.19.1 missed it on Hai's PC and fell back to the slow start.)
 

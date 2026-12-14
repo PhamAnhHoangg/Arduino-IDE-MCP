@@ -133,7 +133,8 @@ def test_ide_never_inherits_the_mcp_pipe(monkeypatch, tmp_path):
     monkeypatch.setattr(m.Path, "home", lambda: tmp_path)
     m._start_ide(tmp_path / "x" / "x.ino")
     cmd, kw = got[1]
-    assert cmd == [str(exe), str(tmp_path / "x" / "x.ino")] and kw["stdin"] is m.subprocess.DEVNULL
+    assert cmd == [str(exe), *m.IDE_FLAGS, str(tmp_path / "x" / "x.ino")] and kw["stdin"] is m.subprocess.DEVNULL
+    assert "--disable-renderer-backgrounding" in cmd   # else the IDE kept behind stalls on a blank window
     assert kw["stdout"] is not m.subprocess.PIPE and kw["stdout"] is not None and kw["close_fds"]
     assert kw["creationflags"] & 0x8 and (tmp_path / ".arduinoIDE" / "logs" / "arduino-mcp-ide.log").exists()
 
