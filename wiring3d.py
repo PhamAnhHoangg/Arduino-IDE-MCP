@@ -356,8 +356,8 @@ def build_html(title: str, board: str, parts: list, steps: list) -> str:
     for p in parts:
         if p.get("type") == "dip":
             grp(p["id"], _dip, o, p)
-        elif p.get("type") in ("resistor", "led"):
-            grp(p["id"], _inboard, o, sc, p)
+        elif p.get("type") in ("resistor", "led") and p.get("a") and (p.get("b") or p.get("k")):
+            grp(p["id"], _inboard, o, sc, p)   # a built-in LED (no breadboard ends) is on the board: nothing to draw
     _board(o, sc)
     for p in parts:
         if "_xy" in p:

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.2
+- Fix: `wiring_steps` crashed on a project whose wiring.json lists the board's built-in LED
+  (no breadboard ends). Built-in parts are on the board, so nothing is drawn for them.
+
 ## 0.13.1
 - Projects are found by name: "my moisture detector", "moisture_detector" or "moisture" all find
   Documents\arduino-mcp-sketches\moisture_detector, in every tool that takes sketch_path.

@@ -202,7 +202,7 @@ def test_sketch_found_by_its_name(tmp_path, monkeypatch):
     d.mkdir(parents=True)
     (d / "moisture_detector.ino").write_text("void setup(){} void loop(){}")
     (d / "sketch.yaml").write_text("default_fqbn: arduino:avr:mega\n")
-    (d / "wiring.json").write_text('{"board":"mega","title":"Moisture","parts":[{"id":"pc","type":"laptop"}],'
+    (d / "wiring.json").write_text('{"board":"mega","title":"Moisture","parts":[{"id":"pc","type":"laptop"},{"id":"led","type":"led","label":"Built-in LED","pin":"13","builtin":true}],'
                                    '"steps":[{"title":"USB","place":["pc"],"wires":[["usb","pc.USB","grey"]]}]}')
     for said in ("moisture detector", "moisture_detector", "Moisture", "moisture-detector"):
         assert m._find_sketch(said) == str(d), said
