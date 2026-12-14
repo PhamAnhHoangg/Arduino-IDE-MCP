@@ -297,7 +297,10 @@ def test_ide_addon_package_has_sidebar_and_config(tmp_path, monkeypatch):
     import json as _j, zipfile
     import arduino_mcp as m
     monkeypatch.setattr(m.Path, "home", lambda: tmp_path)
+    old = tmp_path / ".arduinoIDE" / "deployedPlugins" / "arduino-mcp-dashboard" / "extension"
+    old.mkdir(parents=True)
     m._install_ide_addon()
+    assert not old.exists()  # the IDE unpacks a .vsix only once: the old copy must go
     z = zipfile.ZipFile(tmp_path / ".arduinoIDE" / "plugins" / "arduino-mcp-dashboard.vsix")
     cfg = _j.loads(z.read("extension/config.json"))
     pkg = _j.loads(z.read("extension/package.json"))

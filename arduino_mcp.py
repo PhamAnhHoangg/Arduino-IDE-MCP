@@ -2120,6 +2120,11 @@ def _install_ide_addon() -> str:
             old / "extension" / "package.json").read_text(encoding="utf-8", errors="replace"):
         shutil.rmtree(old, ignore_errors=True)
     pkg = json.loads((src / "package.json").read_text(encoding="utf-8"))
+    # the IDE unpacks a .vsix only once, into deployedPlugins: drop our old unpacked copy so the
+    # next start unpacks the new version
+    deployed = Path.home() / ".arduinoIDE" / "deployedPlugins" / "arduino-mcp-dashboard"
+    if deployed.is_dir():
+        shutil.rmtree(deployed, ignore_errors=True)
     dst = plugins / "arduino-mcp-dashboard.vsix"
     manifest = (f'<?xml version="1.0" encoding="utf-8"?><PackageManifest Version="2.0.0" '
                 f'xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011"><Metadata>'

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.16.2
+- Add-on updates now load: the installer removes the IDE's old unpacked copy (deployedPlugins), which the IDE otherwise keeps using.
+
 ## 0.16.1
 - The dashboard's Upload button asks first (motors or servos on the board may start moving).
 - `ide open` says "still starting" only for a blank, loading IDE window; a test no longer depends on the PC's open windows.
