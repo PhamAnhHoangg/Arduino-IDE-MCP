@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.16.2
-- Add-on updates now load: the installer removes the IDE's old unpacked copy (deployedPlugins), which the IDE otherwise keeps using.
+- Add-on updates now load: the installer removes the IDE's old unpacked copy (deployedPlugins), which the IDE otherwise keeps using; if the IDE is running, `ide close` removes it.
 
 ## 0.16.1
 - The dashboard's Upload button asks first (motors or servos on the board may start moving).

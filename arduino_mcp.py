@@ -2105,6 +2105,22 @@ def _ide_open_wait() -> float:
     return IDE_OPEN_WAIT
 
 
+def _drop_deployed_addon() -> None:
+    """The IDE unpacks a .vsix only once (into deployedPlugins) and keeps using that copy: remove our
+    old copy so the next start unpacks the new version. Files in use (IDE running) may stay;
+    `ide close` tries again."""
+    import shutil
+    deployed = Path.home() / ".arduinoIDE" / "deployedPlugins" / "arduino-mcp-dashboard"
+    if deployed.is_dir():
+        shutil.rmtree(deployed, ignore_errors=True)
+    mark = Path.home() / ".arduinoIDE" / "plugins" / ".arduino-mcp-redeploy"
+    if not deployed.exists() and mark.exists():
+        try:
+            mark.unlink()
+        except OSError:
+            pass
+
+
 def _install_ide_addon() -> str:
     """Install the Project dashboard add-on (ide-extension/, a VS Code extension) into Arduino IDE 2:
     a .vsix file in ~/.arduinoIDE/plugins (the place the IDE loads .vsix add-ons from, like the
@@ -2122,9 +2138,9 @@ def _install_ide_addon() -> str:
     pkg = json.loads((src / "package.json").read_text(encoding="utf-8"))
     # the IDE unpacks a .vsix only once, into deployedPlugins: drop our old unpacked copy so the
     # next start unpacks the new version
-    deployed = Path.home() / ".arduinoIDE" / "deployedPlugins" / "arduino-mcp-dashboard"
-    if deployed.is_dir():
-        shutil.rmtree(deployed, ignore_errors=True)
+    _drop_deployed_addon()
+    if (Path.home() / ".arduinoIDE" / "deployedPlugins" / "arduino-mcp-dashboard").is_dir():
+        (plugins / ".arduino-mcp-redeploy").write_text("drop the old unpacked add-on when the IDE closes")
     dst = plugins / "arduino-mcp-dashboard.vsix"
     manifest = (f'<?xml version="1.0" encoding="utf-8"?><PackageManifest Version="2.0.0" '
                 f'xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011"><Metadata>'
@@ -2206,6 +2222,9 @@ def close_ide() -> str:
                        capture_output=True, text=True, timeout=30,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
     _OPENED.clear()   # opening a sketch later starts a fresh window
+    if (Path.home() / ".arduinoIDE" / "plugins" / ".arduino-mcp-redeploy").exists():
+        time.sleep(1.5)  # let Windows release the IDE's files
+        _drop_deployed_addon()
     if r.returncode == 0:
         _step(f"force-closed Arduino IDE ({n} window(s))")
         return (f"CLOSED Arduino IDE ({n} window(s)). Sketch files on disk are kept. "
