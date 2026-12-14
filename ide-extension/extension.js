@@ -1,49 +1,148 @@
-// Arduino MCP project dashboard inside Arduino IDE 2 (a VS Code extension; Arduino IDE 2 runs them).
-// A "Project dashboard" button in the status bar opens <sketch>_dashboard.html of the open sketch
-// in a panel beside the code. Nothing opens by itself: only when the button is clicked.
-// The page is made by the Arduino MCP plugin (ask Claude "show my <project>"); the panel reloads
-// when the file changes.
+// Arduino MCP add-on for Arduino IDE 2 (a VS Code extension; Arduino IDE 2 runs them).
+// 1. "Project dashboard" button (bottom bar): opens <sketch>_dashboard.html of the open sketch in a
+//    panel beside the code, with buttons: Check wiring, Compile, Upload, Live plot.
+// 2. Live wiring check: every save re-checks the sketch's pins against wiring.json, rebuilds the
+//    dashboard and shows a green or red "Wiring" badge in the bottom bar.
+// 3. "Arduino projects" sidebar (left bar): all projects in Documents/arduino-mcp-sketches; click
+//    one to open it in the IDE and see its dashboard.
+// Nothing opens by itself, and nothing takes the keyboard: work runs in a hidden background process
+// (the plugin's own Python, from config.json written at install).
 const vscode = require("vscode");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
+const cp = require("child_process");
 
-let panel = null;
-let watcher = null;
+let panel = null, panelFolder = null, watcher = null, badge = null, busy = false;
+let config = {};
+try { config = JSON.parse(fs.readFileSync(path.join(__dirname, "config.json"), "utf8")); } catch (e) { }
+const SKETCHES = config.sketches || path.join(os.homedir(), "Documents", "arduino-mcp-sketches");
+
+function isSketch(dir) {
+  try { return fs.readdirSync(dir).some((f) => f.endsWith(".ino")); } catch (e) { return false; }
+}
 
 function sketchFolder() {
   const ed = vscode.window.activeTextEditor;
   if (ed && ed.document && ed.document.uri.scheme === "file") {
     const dir = path.dirname(ed.document.uri.fsPath);
-    if (fs.readdirSync(dir).some((f) => f.endsWith(".ino"))) return dir;
+    if (isSketch(dir)) return dir;
   }
   const ws = vscode.workspace.workspaceFolders;
   return ws && ws.length ? ws[0].uri.fsPath : null;
 }
 
+// ---- background runs of the plugin (hidden window, never focus) ----
+function run(args, timeoutMs) {
+  return new Promise((resolve) => {
+    if (!config.python || !config.server || !fs.existsSync(config.server)) {
+      resolve({ ok: false, text: "The Arduino MCP plugin moved (it was updated). Ask Claude: \"install the dashboard add-on again\"." });
+      return;
+    }
+    cp.execFile(config.python, [config.server, ...args],
+      { windowsHide: true, timeout: timeoutMs || 120000, maxBuffer: 8 * 1024 * 1024,
+        env: Object.assign({}, process.env, { PYTHONIOENCODING: "utf-8" }) },
+      (err, stdout) => {
+        const line = (stdout || "").split(/\r?\n/).reverse().find((l) => l.startsWith("ARDUINO_MCP_RESULT "));
+        if (!line) { resolve({ ok: false, text: (err && err.message) || "no answer from the plugin" }); return; }
+        try { resolve(JSON.parse(line.slice(19))); } catch (e) { resolve({ ok: false, text: line }); }
+      });
+  });
+}
+
+// ---- live wiring check ----
+async function check(folder, quiet) {
+  if (!folder || !isSketch(folder) || busy) return null;
+  busy = true;
+  badge.text = "$(sync~spin) Wiring";
+  badge.show();
+  const r = await run(["--ide-check", folder], 120000);
+  busy = false;
+  const n = (r.problems || []).length;
+  badge.text = r.ok ? "$(pass) Wiring OK" : `$(warning) Wiring: ${n || "?"} problem${n === 1 ? "" : "s"}`;
+  badge.tooltip = r.ok ? "Pins and wiring match. Click for the dashboard."
+    : (r.problems || [r.text || ""]).join("\n") + "\n\nClick for the dashboard.";
+  badge.backgroundColor = r.ok ? undefined : new vscode.ThemeColor("statusBarItem.errorBackground");
+  if (!quiet && !r.ok && n) vscode.window.setStatusBarMessage(`Wiring: ${r.problems[0]}`, 8000);
+  return r;
+}
+
+// ---- dashboard panel ----
 function hint(name) {
   return `<!doctype html><html><body style="font:15px system-ui,sans-serif;background:#0f1730;color:#e8ecff;padding:24px">
-<h2>No dashboard for ${name} yet</h2><p>Ask Claude: <b>"show my ${name}"</b>. The dashboard appears in the chat and here.</p></body></html>`;
+<h2>No dashboard for ${name} yet</h2><p>Click <b>Check wiring</b> above, or ask Claude: <b>"show my ${name}"</b>.</p></body></html>`;
+}
+
+const BAR = `<div id="mcpbar" style="position:sticky;top:0;z-index:99;display:flex;gap:6px;align-items:center;flex-wrap:wrap;
+padding:6px 10px;background:#0b1226;border-bottom:1px solid #2a3560;font:13px system-ui,sans-serif">
+<button data-a="check">Check wiring</button><button data-a="compile">Compile</button>
+<button data-a="upload">Upload</button><button data-a="plot">Live plot (20 s)</button>
+<span id="mcpmsg" style="color:#9fb0e0;margin-left:6px"></span></div>
+<pre id="mcpout" style="display:none;margin:0;padding:8px 12px;max-height:30vh;overflow:auto;background:#060b18;
+color:#d8e0ff;font:12px ui-monospace,Consolas,monospace;white-space:pre-wrap;border-bottom:1px solid #2a3560"></pre>
+<style>#mcpbar button{background:#1d2a55;color:#e8ecff;border:1px solid #3a4a85;border-radius:6px;padding:4px 10px;cursor:pointer}
+#mcpbar button:hover{background:#2a3b75}#mcpbar button:disabled{opacity:.5;cursor:wait}</style>
+<script>(function(){const vs=acquireVsCodeApi();const bar=document.getElementById("mcpbar");
+bar.addEventListener("click",e=>{const a=e.target.dataset&&e.target.dataset.a;if(!a)return;
+bar.querySelectorAll("button").forEach(b=>b.disabled=true);document.getElementById("mcpmsg").textContent="working...";
+vs.postMessage({a});});
+window.addEventListener("message",e=>{const m=e.data||{};if(m.type!=="done")return;
+bar.querySelectorAll("button").forEach(b=>b.disabled=false);document.getElementById("mcpmsg").textContent=m.title||"";
+const o=document.getElementById("mcpout");o.style.display=m.text?"block":"none";o.textContent=m.text||"";});})();</script>`;
+
+function withBar(html) {
+  const i = html.search(/<body[^>]*>/i);
+  if (i < 0) return BAR + html;
+  const j = html.indexOf(">", i) + 1;
+  return html.slice(0, j) + BAR + html.slice(j);
 }
 
 function load(folder) {
   const name = path.basename(folder);
   const file = path.join(folder, `${name}_dashboard.html`);
+  panelFolder = folder;
   panel.title = `${name} dashboard`;
-  panel.webview.html = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : hint(name);
+  panel.webview.html = withBar(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : hint(name));
   if (watcher) watcher.close();
   try {
     let t = null;
     watcher = fs.watch(folder, (ev, f) => {
       if (f && f.endsWith("_dashboard.html")) {
         clearTimeout(t);
-        t = setTimeout(() => panel && load(folder), 400);
+        t = setTimeout(() => panel && panelFolder === folder && load(folder), 400);
       }
     });
   } catch (e) { watcher = null; }
 }
 
-function open() {
-  const folder = sketchFolder();
+async function action(a) {
+  const folder = panelFolder;
+  let title = "", text = "";
+  if (a === "check") {
+    const r = await check(folder);
+    title = r && r.ok ? "Wiring OK" : "Wiring problems";
+    text = r ? (r.problems || []).map((p) => "- " + p).join("\n") || "Pins and wiring match." : "";
+  } else {
+    const tool = { compile: ["check_sketch", { sketch_path: folder }],
+      upload: ["test_on_board", { sketch_path: folder }],
+      plot: ["plot", { action: "start", seconds: 20, name: path.basename(folder) }] }[a];
+    const r = await run(["--ide-run", tool[0], JSON.stringify(tool[1])], 300000);
+    text = r.text || "";
+    title = { compile: "Compile", upload: "Upload", plot: "Live plot" }[a] + (r.ok ? ": done" : ": see below");
+    const page = (text.match(/[A-Za-z]:[\\/][^\s"']+\.html|\/[^\s"']+\.html/) || [])[0];
+    if (a === "plot" && page && fs.existsSync(page)) showPage(page, "Live plot");
+  }
+  if (panel) panel.webview.postMessage({ type: "done", title, text });
+}
+
+function showPage(file, title) {
+  const p = vscode.window.createWebviewPanel("arduinoMcpPage", title,
+    { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true }, { enableScripts: true });
+  p.webview.html = fs.readFileSync(file, "utf8");
+}
+
+function open(folder) {
+  folder = folder || sketchFolder();
   if (!folder) {
     vscode.window.showInformationMessage("Open a sketch first, then click Project dashboard.");
     return;
@@ -53,20 +152,77 @@ function open() {
       { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
       { enableScripts: true, retainContextWhenHidden: true });
     panel.onDidDispose(() => { panel = null; if (watcher) watcher.close(); watcher = null; });
+    panel.webview.onDidReceiveMessage((m) => m && m.a && action(m.a));
   } else {
     panel.reveal(vscode.ViewColumn.Beside, true);
   }
   load(folder);
 }
 
+// ---- projects sidebar ----
+class Projects {
+  constructor() { this._e = new vscode.EventEmitter(); this.onDidChangeTreeData = this._e.event; }
+  refresh() { this._e.fire(); }
+  getTreeItem(x) { return x; }
+  getChildren() {
+    let dirs = [];
+    try { dirs = fs.readdirSync(SKETCHES).map((d) => path.join(SKETCHES, d)).filter(isSketch).sort(); } catch (e) { }
+    if (!dirs.length) {
+      const t = new vscode.TreeItem("No projects yet: ask Claude to make one");
+      return [t];
+    }
+    return dirs.map((d) => {
+      const name = path.basename(d);
+      const t = new vscode.TreeItem(name);
+      const hasDash = fs.existsSync(path.join(d, `${name}_dashboard.html`));
+      t.description = hasDash ? "dashboard" : "";
+      t.tooltip = d;
+      t.iconPath = new vscode.ThemeIcon(hasDash ? "dashboard" : "file-code");
+      t.command = { command: "arduinoMcp.openProject", title: "Open", arguments: [d] };
+      return t;
+    });
+  }
+}
+
+async function openProject(dir) {
+  const ino = fs.readdirSync(dir).find((f) => f === path.basename(dir) + ".ino") ||
+    fs.readdirSync(dir).find((f) => f.endsWith(".ino"));
+  if (ino) {
+    try { await vscode.window.showTextDocument(vscode.Uri.file(path.join(dir, ino)), { preview: false }); } catch (e) { }
+  }
+  open(dir);
+}
+
 function activate(context) {
-  context.subscriptions.push(vscode.commands.registerCommand("arduinoMcp.dashboard", open));
+  const sub = (x) => context.subscriptions.push(x);
+  sub(vscode.commands.registerCommand("arduinoMcp.dashboard", () => open()));
+  sub(vscode.commands.registerCommand("arduinoMcp.checkWiring", () => check(sketchFolder())));
+  sub(vscode.commands.registerCommand("arduinoMcp.openProject", openProject));
+  const projects = new Projects();
+  sub(vscode.window.registerTreeDataProvider("arduinoMcpProjects", projects));
+  sub(vscode.commands.registerCommand("arduinoMcp.refreshProjects", () => projects.refresh()));
+
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   item.text = "$(dashboard) Project dashboard";
   item.tooltip = "Arduino MCP: dashboard for the open sketch (wiring, schematic, parts, code)";
   item.command = "arduinoMcp.dashboard";
   item.show();
-  context.subscriptions.push(item);
+  sub(item);
+  badge = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
+  badge.command = "arduinoMcp.dashboard";
+  sub(badge);
+
+  // live wiring check: on save of the sketch or its wiring.json
+  let timer = null;
+  sub(vscode.workspace.onDidSaveTextDocument((doc) => {
+    const f = doc.uri.fsPath, dir = path.dirname(f);
+    if (!/\.(ino|h|cpp|c)$/i.test(f) && path.basename(f) !== "wiring.json") return;
+    if (!isSketch(dir)) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => { check(dir); projects.refresh(); }, 600);
+  }));
+  // first check for the open sketch, quietly, once the IDE has settled
+  setTimeout(() => { const d = sketchFolder(); if (d && fs.existsSync(path.join(d, "wiring.json"))) check(d, true); }, 8000);
 }
 
 function deactivate() { if (watcher) watcher.close(); }

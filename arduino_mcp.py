@@ -2132,8 +2132,12 @@ def _install_ide_addon() -> str:
              'package/2006/content-types"><Default Extension=".json" ContentType="application/json"/>'
              '<Default Extension=".js" ContentType="application/javascript"/><Default Extension=".vsixmanifest" '
              'ContentType="text/xml"/></Types>')
+    import sys as _sys
+    config = json.dumps({"python": _sys.executable, "server": str(Path(__file__).resolve()),
+                         "sketches": str(SCRATCH)})
     with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", types)
+        z.writestr("extension/config.json", config)
         z.writestr("extension.vsixmanifest", manifest)
         for f in sorted(src.rglob("*")):
             if f.is_file():
@@ -3103,6 +3107,40 @@ def page_html(path: str) -> str:
     p = _page_ok(path)
     return p.read_text(encoding="utf-8", errors="replace") if p else "Not a page this plugin made."
 
+
+def _ide_check(folder: str) -> dict:
+    """For the Arduino IDE add-on: re-check pins and wiring and rebuild the project dashboard
+    (run on every save). Returns {ok, problems, dashboard}."""
+    sk = Sketch(folder)
+    ino = str(sk.ino)
+    sk.cleanup()
+    lines = pin_check.__wrapped__(sketch_path=ino).splitlines()
+    problems = [l[2:] for l in lines[1:] if l.startswith("- ")]
+    page = _dashboard(Path(folder))
+    return {"ok": not problems, "problems": problems, "dashboard": str(page)}
+
+
+_IDE_RUN = {"check_sketch": "check_sketch", "test_on_board": "test_on_board", "plot": "plot"}
+
+
+def _ide_run(name: str, args: dict) -> dict:
+    """For the add-on's dashboard buttons: run one tool in the background and return its text."""
+    fn = globals()[_IDE_RUN[name]]
+    text = getattr(fn, "__wrapped__", fn)(**args)
+    head = text.lstrip().split("\n", 1)[0].upper()
+    ok = any(w in head for w in ("OK", "PASS", "PLOT ", "LIVE")) and "NO LIVE" not in head and not any(w in head for w in ("FAIL", "ERROR", "NEED"))
+    return {"ok": ok, "text": text}
+
+
+if __name__ == "__main__" and len(sys.argv) > 2 and sys.argv[1] in ("--ide-check", "--ide-run"):
+    import json as _json
+    try:
+        out = (_ide_check(sys.argv[2]) if sys.argv[1] == "--ide-check"
+               else _ide_run(sys.argv[2], _json.loads(sys.argv[3]) if len(sys.argv) > 3 else {}))
+    except Exception as ex:
+        out = {"ok": False, "problems": [f"check failed: {ex}"], "text": f"Could not run it: {ex}", "error": True}
+    print("ARDUINO_MCP_RESULT " + _json.dumps(out))
+    sys.exit(0)
 
 if __name__ == "__main__":
     print("Arduino MCP server running (stdio). Claude starts this for you; "

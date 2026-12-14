@@ -1,4 +1,5 @@
 """Arduino IDE actions run in the background: never the user's keyboard, mouse or focus."""
+import os
 import subprocess
 import types
 from pathlib import Path
@@ -273,3 +274,34 @@ def test_page_script_is_valid_and_first_open_after_addon_waits_longer(tmp_path, 
     monkeypatch.setattr(m.Path, "home", lambda: tmp_path)
     m._install_ide_addon()
     assert m._ide_open_wait() >= 240 and m._ide_open_wait() == m.IDE_OPEN_WAIT
+
+
+def test_ide_addon_check_finds_wrong_pin_and_rebuilds_dashboard(tmp_path):
+    import json as _j, shutil, subprocess, sys
+    d = tmp_path / "moisture_detector"
+    shutil.copytree(Path(__file__).resolve().parents[1] / "examples" / "moisture_detector", d)
+    (d / "wiring.json").write_text(_j.dumps({"board": "mega", "title": "moisture_detector", "parts": [
+        {"id": "soil", "type": "sensor", "label": "Soil moisture sensor", "terms": ["AO", "VCC", "GND"]}],
+        "steps": [{"title": "VCC", "place": ["soil"], "wires": [["soil.VCC", "pin:7", "red"]]},
+                  {"title": "AO", "wires": [["soil.AO", "pin:A3", "yellow"]]}]}))  # sketch reads A0
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
+    out = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / "arduino_mcp.py"),
+                          "--ide-check", str(d)], capture_output=True, text=True, timeout=120, env=env,
+                         stdin=subprocess.DEVNULL).stdout
+    res = _j.loads(out.strip().splitlines()[-1].split(" ", 1)[1])
+    assert res["ok"] is False and any("A0" in p or "A3" in p for p in res["problems"]), res
+    assert (d / "moisture_detector_dashboard.html").exists()
+
+
+def test_ide_addon_package_has_sidebar_and_config(tmp_path, monkeypatch):
+    import json as _j, zipfile
+    import arduino_mcp as m
+    monkeypatch.setattr(m.Path, "home", lambda: tmp_path)
+    m._install_ide_addon()
+    z = zipfile.ZipFile(tmp_path / ".arduinoIDE" / "plugins" / "arduino-mcp-dashboard.vsix")
+    cfg = _j.loads(z.read("extension/config.json"))
+    pkg = _j.loads(z.read("extension/package.json"))
+    assert cfg["server"].endswith("arduino_mcp.py") and cfg["python"]
+    assert "arduinoMcpProjects" in str(pkg["contributes"]["views"]) and "extension/media/projects.svg" in z.namelist()
+    js = z.read("extension/extension.js").decode()
+    assert "windowsHide: true" in js and "preserveFocus: true" in js

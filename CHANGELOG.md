@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.16.0
+Arduino IDE add-on 0.2.0 (install with `ide` action `addon`, then restart the IDE once):
+- **Live wiring check.** Every save of the sketch or its wiring.json re-checks the pins against the
+  wiring, rebuilds the dashboard and shows a green "Wiring OK" or red "Wiring: N problems" badge in
+  the IDE's bottom bar (hover it for the problems).
+- **Projects sidebar.** New "Arduino projects" icon on the IDE's left bar lists every project in
+  Documents/arduino-mcp-sketches; click one to open it with its dashboard.
+- **Buttons in the dashboard:** Check wiring, Compile, Upload, Live plot (20 s). They run the
+  plugin in a hidden background process; results show at the top of the panel.
+- `arduino_mcp.py --ide-check FOLDER` / `--ide-run TOOL JSON` for the add-on.
+
 ## 0.15.3
 - `ide open`: when the IDE window is up but still loading after the wait, say "still starting" instead of "did not open".
 
