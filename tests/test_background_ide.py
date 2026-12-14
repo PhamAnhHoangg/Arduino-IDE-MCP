@@ -248,3 +248,16 @@ def test_project_dashboard_has_all_tabs(tmp_path, monkeypatch):
         assert tab in html, tab
     assert "potentiometer" not in html and "Soil moisture sensor" in html
     assert "No project called" in m.show_page("no such thing")
+
+
+def test_ide_addon_installs_into_arduino_ide_plugins(tmp_path, monkeypatch):
+    import arduino_mcp as m
+    monkeypatch.setattr(m.Path, "home", lambda: tmp_path)
+    out = m._install_ide_addon()
+    pkg = tmp_path / ".arduinoIDE" / "plugins" / "arduino-mcp-dashboard" / "extension" / "package.json"
+    assert "ADDON INSTALLED" in out and pkg.exists() and "arduinoMcp.dashboard" in pkg.read_text()
+
+
+def test_panel_can_pop_out_full_screen():
+    import arduino_mcp as m
+    assert "requestDisplayMode" in m._PAGE_HTML and "fullscreen" in m._PAGE_HTML

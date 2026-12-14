@@ -12,7 +12,7 @@ FILES = ["arduino_mcp.py", "wiring3d.py", "pins.py", "snippets.py", "ros2_tools.
          "serial_log.py", "scaffold.py", "codeindex.py", "plotter.py", "wokwi.py", "libfinder.py",
          "calibrate.py", "sizereport.py", "falstad.py", "requirements.txt", "README.md", "LICENSE",
          ".mcp.json", ".gitignore", "vscode-mcp.example.json"]
-DIRS = [".claude-plugin", "skills", "examples", "ros2"]
+DIRS = [".claude-plugin", "skills", "examples", "ros2", "ide-extension"]
 
 
 def main() -> int:

@@ -1,0 +1,16 @@
+{
+  "name": "arduino-mcp-dashboard",
+  "displayName": "Arduino MCP project dashboard",
+  "description": "Shows the Arduino MCP project dashboard (overview, 3D wiring steps, schematic and parts, code) for the open sketch, inside Arduino IDE 2.",
+  "version": "0.1.0",
+  "publisher": "phamanhhoangg",
+  "license": "MIT",
+  "engines": { "vscode": "^1.46.0" },
+  "main": "./extension.js",
+  "activationEvents": ["*"],
+  "contributes": {
+    "commands": [
+      { "command": "arduinoMcp.dashboard", "title": "Project dashboard (Arduino MCP)" }
+    ]
+  }
+}

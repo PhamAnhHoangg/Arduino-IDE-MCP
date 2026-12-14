@@ -2083,13 +2083,34 @@ def library(name: str = "", filter: str = "", search: str = "", lock: str = "", 
     return search_libraries(search) if search else library_api(name, filter)
 
 
+
+def _install_ide_addon() -> str:
+    """Copy the Project dashboard add-on (ide-extension/, a VS Code extension) into Arduino IDE 2's
+    user plugin folder. It loads the next time the IDE starts; this never restarts the IDE."""
+    import shutil
+    src = Path(__file__).resolve().parent / "ide-extension"
+    dst = Path.home() / ".arduinoIDE" / "plugins" / "arduino-mcp-dashboard"
+    if not (src / "package.json").exists():
+        return f"Add-on files not found in {src}."
+    dst.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(src, dst / "extension", dirs_exist_ok=True)
+    _step(f"copied the dashboard add-on to {dst}")
+    running = bool(_ide_windows()) if os.name == "nt" else False
+    return (f"ADDON INSTALLED: {dst}. Arduino IDE shows a 'Project dashboard' button in its bottom bar "
+            f"after it restarts" + (" (it is running now: ask the user before closing it; unsaved "
+            "edits would be lost)" if running else "") + ".")
+
+
 @tool
 def ide(action: str, code: str = "", sketch_path: str = "") -> str:
     """Arduino IDE window (Windows), for the user to watch. action: open | type (the
     code appears word by word; call it ONCE, with the finished code) | verify | upload (can't read
-    result) | close (force-close a stuck Arduino IDE, only the IDE). Everything runs in the
+    result) | close (force-close a stuck Arduino IDE, only the IDE) | addon (install the "Project
+    dashboard" button into Arduino IDE 2; loads after an IDE restart). Everything runs in the
     background: never the user's keyboard, mouse or window focus. upload: use test_on_board."""
     a = action.lower().strip()
+    if a in ("addon", "install_addon", "dashboard_addon"):
+        return _install_ide_addon()
     if a == "open":
         # open first: looking for a plugged-in board takes a few seconds and the IDE doesn't read
         # the saved board anyway, so that runs in the background afterwards
@@ -2870,25 +2891,43 @@ for _t in mcp._tool_manager.list_tools():  # drop auto "title" fields: pure toke
 PAGE_UI = "ui://arduino/page"
 _UI_PAGES: set[str] = set()   # pages this server wrote: the only files show_page will serve
 _PAGE_HTML = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">
-<style>html,body{margin:0;padding:0}#f{width:100%;height:760px;border:0;display:block}
-#m{font:14px system-ui,sans-serif;padding:12px;color:#888}</style></head><body>
+<style>html,body{margin:0;padding:0;height:100%}#bar{display:none;gap:6px;justify-content:flex-end;padding:6px 8px;
+background:#0f1730}#bar button{font:600 13px system-ui,sans-serif;color:#0f1730;background:#ffd23f;border:0;
+border-radius:8px;padding:6px 12px;cursor:pointer}#f{width:100%;height:760px;border:0;display:block}
+body.full #f{height:calc(100vh - 42px)}#m{font:14px system-ui,sans-serif;padding:12px;color:#888}</style></head><body>
+<div id="bar"><button id="pip" hidden>Picture in picture</button><button id="full" hidden>Pop out full screen</button></div>
 <div id="m">Loading the page...</div><iframe id="f" sandbox="allow-scripts" hidden></iframe>
 <script type="module">
 import { App } from "https://unpkg.com/@modelcontextprotocol/ext-apps@1.7.5/dist/src/app-with-deps.js";
 const app = new App({ name: "Arduino page", version: "1.0.0" });
-const m = document.getElementById("m"), f = document.getElementById("f");
+const $ = (id) => document.getElementById(id), m = $("m"), f = $("f");
+const modes = () => (app.getHostContext() || {}).availableDisplayModes || [];
+const mode = () => (app.getHostContext() || {}).displayMode || "inline";
+function bar() {
+  const full = mode() === "fullscreen";
+  document.body.classList.toggle("full", full);
+  $("full").hidden = !modes().includes("fullscreen");
+  $("full").textContent = full ? "Back to the chat" : "Pop out full screen";
+  $("pip").hidden = !modes().includes("pip") || mode() === "pip";
+  $("bar").style.display = ($("full").hidden && $("pip").hidden) ? "none" : "flex";
+}
+const go = async (want) => { try { await app.requestDisplayMode({ mode: want }); } catch (e) {} bar(); };
+$("full").onclick = () => go(mode() === "fullscreen" ? "inline" : "fullscreen");
+$("pip").onclick = () => go("pip");
+app.onhostcontextchanged = bar;
 app.ontoolresult = async (r) => {
-  const text = (r.content || []).map(c => c.text || "").join("\\n");
-  const hit = text.match(/^PAGE: (.+\\.html)\\s*$/m);
+  const text = (r.content || []).map(c => c.text || "").join("\n");
+  const hit = text.match(/^PAGE: (.+\.html)\s*$/m);
   if (!hit) { m.textContent = "No page to show."; return; }
   try {
     const got = await app.callServerTool({ name: "page_html", arguments: { path: hit[1] } });
     const html = (got.content || []).map(c => c.text || "").join("");
     if (!html.startsWith("<")) { m.textContent = html; return; }
-    f.srcdoc = html; f.hidden = false; m.remove();
+    f.srcdoc = html; f.hidden = false; m.remove(); bar();
   } catch (e) { m.textContent = "Couldn't load the page: " + e; }
 };
 await app.connect();
+bar();
 </script></body></html>"""
 
 
@@ -2947,7 +2986,8 @@ def _dashboard(folder: Path) -> Path:
         head_line, rest = checks.splitlines()[0], checks.splitlines()[1:]
         code_rows = "".join(f"<tr><td>{i}</td><td>{e(l) or '&nbsp;'}</td></tr>"
                             for i, l in enumerate(src.splitlines(), 1))
-        btns = "".join(f'<button data-t="{k}"{" class=on" if k == 0 else ""}>{e(t)}</button>'
+        first = next((k for k, (t, _) in enumerate(tabs) if t == "Wiring"), 0)  # the 3D steps open first
+        btns = "".join(f'<button data-t="{k}"{" class=on" if k == first else ""}>{e(t)}</button>'
                        for k, (t, _) in enumerate(tabs))
         panes = []
         for k, (t, _) in enumerate(tabs):
@@ -2961,7 +3001,7 @@ def _dashboard(folder: Path) -> Path:
                 body = f'<table class="code">{code_rows}</table>'
             else:
                 body = f'<iframe sandbox="allow-scripts" srcdoc="{e(frames[t], quote=True)}"></iframe>'
-            panes.append(f'<section data-p="{k}"{"" if k == 0 else " hidden"}>{body}</section>')
+            panes.append(f'<section data-p="{k}"{"" if k == first else " hidden"}>{body}</section>')
         page = f"""<!doctype html><html><head><meta charset="utf-8"><title>{e(name)} dashboard</title><style>
 :root{{--bg:#0f1730;--card:#1b2547;--fg:#e8ecff;--mut:#9fb0e0;--acc:#ffd23f}}
 *{{box-sizing:border-box}}body{{margin:0;font:14px system-ui,Segoe UI,sans-serif;background:var(--bg);color:var(--fg)}}
@@ -2974,7 +3014,7 @@ nav button.on{{color:var(--fg);border-color:var(--acc)}}section{{padding:14px 18
 .card b{{color:var(--mut);font-size:12px;text-transform:uppercase}}.card span{{font-size:16px;font-weight:600}}
 .card .sm{{font-size:12px;word-break:break-all}}.good{{border-left:4px solid #3ecf8e}}.bad{{border-left:4px solid #ff6b6b}}
 h3{{margin:16px 0 6px;font-size:14px;color:var(--mut)}}pre{{background:var(--card);border-radius:10px;padding:10px 12px;white-space:pre-wrap;margin:0}}
-iframe{{width:100%;height:640px;border:0;border-radius:10px;background:#fff}}
+iframe{{width:100%;height:max(640px,calc(100vh - 130px));border:0;border-radius:10px;background:#fff}}
 .code{{border-collapse:collapse;font:12px ui-monospace,Consolas,monospace;width:100%}}
 .code td{{padding:0 8px;white-space:pre;vertical-align:top}}.code td:first-child{{color:var(--mut);text-align:right;user-select:none;width:1%}}
 </style></head><body><header><h1>{e(name)}</h1><div class="sub">{e(board)} · project dashboard</div></header>

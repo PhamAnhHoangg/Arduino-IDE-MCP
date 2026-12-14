@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.15.0
+- **Pop out.** The in-chat panel has a "Pop out full screen" button (and "Picture in picture"
+  where the Claude app offers it). The dashboard opens on the 3D wiring steps.
+- **Dashboard inside Arduino IDE 2.** New add-on (`ide-extension/`, a small VS Code extension):
+  a "Project dashboard" button in the IDE's bottom bar opens the open sketch's dashboard in a
+  panel beside the code (drag it out to make it its own window). It reloads when Claude updates
+  the dashboard. Install with `ide` action `addon`; it loads after the IDE restarts. It only opens
+  when you click it.
+
 ## 0.14.1
 - Soil moisture sensors are drawn as a probe (board with two prongs), not a dial.
 - Parts page says it is worked out from the sketch and its saved wiring.
