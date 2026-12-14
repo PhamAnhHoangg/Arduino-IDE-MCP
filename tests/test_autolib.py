@@ -66,6 +66,7 @@ def _win_ide(monkeypatch, tmp_path, windows):
     seq = list(windows)
     monkeypatch.setattr(m, "_find_ide", lambda hint="", wait=0: seq.pop(0) if seq else None)
     monkeypatch.setattr(m, "_free_ram_gb", lambda: 0.4)
+    monkeypatch.setattr(m, "_ide_windows", lambda: [])  # no real windows of this PC
     m._OPENED.clear()
     d = tmp_path / "blink"
     d.mkdir()
@@ -88,6 +89,12 @@ def test_ide_open_says_when_it_did_not_open_and_retries(monkeypatch, tmp_path):
     out = m._open_in_ide(ino)
     assert out.startswith("ARDUINO IDE DID NOT OPEN") and "0.4 GB RAM free" in out and "low on memory" in out
     assert m._open_in_ide(ino).startswith("Opened in Arduino IDE") and calls["start"] == 2   # tried again
+
+
+def test_ide_open_says_still_starting_when_a_blank_ide_window_is_up(monkeypatch, tmp_path):
+    m, ino, calls = _win_ide(monkeypatch, tmp_path, [None])
+    monkeypatch.setattr(m, "_ide_windows", lambda: [(5, "Arduino IDE 2.3.11")])
+    assert m._open_in_ide(ino).startswith("ARDUINO IDE STILL STARTING")
 
 
 def test_live_window_opens_once_on_windows(monkeypatch):

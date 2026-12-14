@@ -847,7 +847,7 @@ def _open_in_ide(ino: Path, force: bool = False, fqbn: str = "") -> str:
         _step(f"opened {ino.name} in Arduino IDE")
         return f"Opened in Arduino IDE: {ino}"
     try:
-        starting = bool(_ide_windows())
+        starting = any(" | " not in t for _, t in _ide_windows())  # blank "Arduino IDE 2.x" = loading
     except Exception:
         starting = False
     if starting:  # an Arduino IDE window is up but still loading (slow first start, index download)

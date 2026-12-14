@@ -123,6 +123,12 @@ async function action(a) {
     title = r && r.ok ? "Wiring OK" : "Wiring problems";
     text = r ? (r.problems || []).map((p) => "- " + p).join("\n") || "Pins and wiring match." : "";
   } else {
+    if (a === "upload") {  // the board may drive a motor or servo: ask first
+      const yes = await vscode.window.showWarningMessage(
+        `Upload ${path.basename(folder)} to the board now? Motors or servos on it may start moving.`,
+        { modal: true }, "Upload");
+      if (yes !== "Upload") { if (panel) panel.webview.postMessage({ type: "done", title: "Upload cancelled", text: "" }); return; }
+    }
     const tool = { compile: ["check_sketch", { sketch_path: folder }],
       upload: ["test_on_board", { sketch_path: folder }],
       plot: ["plot", { action: "start", seconds: 20, name: path.basename(folder) }] }[a];

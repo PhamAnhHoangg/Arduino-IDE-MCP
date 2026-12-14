@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.1
+- The dashboard's Upload button asks first (motors or servos on the board may start moving).
+- `ide open` says "still starting" only for a blank, loading IDE window; a test no longer depends on the PC's open windows.
+
 ## 0.16.0
 Arduino IDE add-on 0.2.0 (install with `ide` action `addon`, then restart the IDE once):
 - **Live wiring check.** Every save of the sketch or its wiring.json re-checks the pins against the
