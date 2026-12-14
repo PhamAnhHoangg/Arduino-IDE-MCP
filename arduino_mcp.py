@@ -839,7 +839,7 @@ def _open_in_ide(ino: Path, force: bool = False, fqbn: str = "") -> str:
         _step(f"asked the OS to open {ino} in Arduino IDE")
         return f"Sent to Arduino IDE (it can take a few seconds to show): {ino}"
     try:
-        shown = _find_ide(ino.stem, wait=IDE_OPEN_WAIT)
+        shown = _find_ide(ino.stem, wait=_ide_open_wait())
     except Exception:
         shown = None
     if shown:
@@ -847,8 +847,8 @@ def _open_in_ide(ino: Path, force: bool = False, fqbn: str = "") -> str:
         _step(f"opened {ino.name} in Arduino IDE")
         return f"Opened in Arduino IDE: {ino}"
     ram = _free_ram_gb()
-    _step(f"Arduino IDE showed no '{ino.stem}' window after {IDE_OPEN_WAIT:.0f}s")
-    return (f"ARDUINO IDE DID NOT OPEN: no '{ino.stem}' window after {IDE_OPEN_WAIT:.0f} s"
+    _step(f"Arduino IDE showed no '{ino.stem}' window in time")
+    return (f"ARDUINO IDE DID NOT OPEN (yet): no '{ino.stem}' window in time"
             + (f" (only {ram:.1f} GB RAM free)" if ram is not None else "") + ". "
             + ("The PC is low on memory: close big programs (games, VR, Docker) and try again. "
                if ram is not None and ram < 1.5 else
@@ -2084,6 +2084,18 @@ def library(name: str = "", filter: str = "", search: str = "", lock: str = "", 
 
 
 
+def _ide_open_wait() -> float:
+    """The first IDE start after the add-on was (re)installed unpacks it and can take ~2-3 min."""
+    mark = Path.home() / ".arduinoIDE" / "plugins" / "arduino-mcp-dashboard" / ".fresh"
+    if mark.exists():
+        try:
+            mark.unlink()
+        except OSError:
+            pass
+        return max(IDE_OPEN_WAIT, 240.0)
+    return IDE_OPEN_WAIT
+
+
 def _install_ide_addon() -> str:
     """Copy the Project dashboard add-on (ide-extension/, a VS Code extension) into Arduino IDE 2's
     user plugin folder. It loads the next time the IDE starts; this never restarts the IDE."""
@@ -2094,6 +2106,7 @@ def _install_ide_addon() -> str:
         return f"Add-on files not found in {src}."
     dst.mkdir(parents=True, exist_ok=True)
     shutil.copytree(src, dst / "extension", dirs_exist_ok=True)
+    (dst / ".fresh").write_text("first IDE start after install is slow")
     _step(f"copied the dashboard add-on to {dst}")
     running = bool(_ide_windows()) if os.name == "nt" else False
     return (f"ADDON INSTALLED: {dst}. Arduino IDE shows a 'Project dashboard' button in its bottom bar "
@@ -2890,7 +2903,7 @@ for _t in mcp._tool_manager.list_tools():  # drop auto "title" fields: pure toke
 
 PAGE_UI = "ui://arduino/page"
 _UI_PAGES: set[str] = set()   # pages this server wrote: the only files show_page will serve
-_PAGE_HTML = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">
+_PAGE_HTML = r"""<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">
 <style>html,body{margin:0;padding:0;height:100%}#bar{display:none;gap:6px;justify-content:flex-end;padding:6px 8px;
 background:#0f1730}#bar button{font:600 13px system-ui,sans-serif;color:#0f1730;background:#ffd23f;border:0;
 border-radius:8px;padding:6px 12px;cursor:pointer}#f{width:100%;height:760px;border:0;display:block}

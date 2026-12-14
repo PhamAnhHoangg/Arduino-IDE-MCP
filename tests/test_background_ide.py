@@ -261,3 +261,11 @@ def test_ide_addon_installs_into_arduino_ide_plugins(tmp_path, monkeypatch):
 def test_panel_can_pop_out_full_screen():
     import arduino_mcp as m
     assert "requestDisplayMode" in m._PAGE_HTML and "fullscreen" in m._PAGE_HTML
+
+
+def test_page_script_is_valid_and_first_open_after_addon_waits_longer(tmp_path, monkeypatch):
+    import warnings, arduino_mcp as m
+    assert '.join("\\n")' in m._PAGE_HTML  # JS escape kept, not a real newline
+    monkeypatch.setattr(m.Path, "home", lambda: tmp_path)
+    m._install_ide_addon()
+    assert m._ide_open_wait() >= 240 and m._ide_open_wait() == m.IDE_OPEN_WAIT

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.1
+- Fix: the in-chat panel's script had a broken line (0.15.0), so the pop-out panel could stay blank.
+- The first Arduino IDE start after installing the add-on waits up to 4 minutes (it unpacks the add-on).
+
 ## 0.15.0
 - **Pop out.** The in-chat panel has a "Pop out full screen" button (and "Picture in picture"
   where the Claude app offers it). The dashboard opens on the 3D wiring steps.
