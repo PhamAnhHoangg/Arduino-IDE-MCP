@@ -3,8 +3,8 @@
 //    panel beside the code, with buttons: Check wiring, Compile, Upload, Live plot.
 // 2. Live wiring check: every save re-checks the sketch's pins against wiring.json, rebuilds the
 //    dashboard and shows a green or red "Wiring" badge in the bottom bar.
-// 3. "Arduino projects" sidebar (left bar): all projects in Documents/arduino-mcp-sketches; click
-//    one to open it in the IDE and see its dashboard.
+// 3. "Projects" button (bottom bar): all projects in Documents/arduino-mcp-sketches; pick one to open
+//    it in the IDE with its dashboard. (Not a sidebar: Arduino IDE 2.3 hung at start with one.)
 // Nothing opens by itself, and nothing takes the keyboard: work runs in a hidden background process
 // (the plugin's own Python, from config.json written at install).
 const vscode = require("vscode");
@@ -183,29 +183,21 @@ function open(folder) {
   load(folder);
 }
 
-// ---- projects sidebar ----
-class Projects {
-  constructor() { this._e = new vscode.EventEmitter(); this.onDidChangeTreeData = this._e.event; }
-  refresh() { this._e.fire(); }
-  getTreeItem(x) { return x; }
-  getChildren() {
-    let dirs = [];
-    try { dirs = fs.readdirSync(SKETCHES).map((d) => path.join(SKETCHES, d)).filter(isSketch).sort(); } catch (e) { }
-    if (!dirs.length) {
-      const t = new vscode.TreeItem("No projects yet: ask Claude to make one");
-      return [t];
-    }
-    return dirs.map((d) => {
-      const name = path.basename(d);
-      const t = new vscode.TreeItem(name);
-      const hasDash = fs.existsSync(path.join(d, `${name}_dashboard.html`));
-      t.description = hasDash ? "dashboard" : "";
-      t.tooltip = d;
-      t.iconPath = new vscode.ThemeIcon(hasDash ? "dashboard" : "file-code");
-      t.command = { command: "arduinoMcp.openProject", title: "Open", arguments: [d] };
-      return t;
-    });
-  }
+// ---- projects list (a quick pick; Arduino IDE 2 hung at start with an own sidebar container) ----
+function projectDirs() {
+  try { return fs.readdirSync(SKETCHES).map((d) => path.join(SKETCHES, d)).filter(isSketch).sort(); } catch (e) { return []; }
+}
+
+async function pickProject() {
+  const dirs = projectDirs();
+  if (!dirs.length) { vscode.window.showInformationMessage("No projects yet: ask Claude to make one."); return; }
+  const items = dirs.map((d) => {
+    const name = path.basename(d);
+    const dash = fs.existsSync(path.join(d, `${name}_dashboard.html`));
+    return { label: (dash ? "$(dashboard) " : "$(file-code) ") + name, description: dash ? "dashboard" : "", detail: d, dir: d };
+  });
+  const pick = await vscode.window.showQuickPick(items, { placeHolder: "Open an Arduino MCP project and its dashboard" });
+  if (pick) openProject(pick.dir);
 }
 
 async function openProject(dir) {
@@ -222,9 +214,13 @@ function activate(context) {
   sub(vscode.commands.registerCommand("arduinoMcp.dashboard", () => open()));
   sub(vscode.commands.registerCommand("arduinoMcp.checkWiring", () => check(sketchFolder())));
   sub(vscode.commands.registerCommand("arduinoMcp.openProject", openProject));
-  const projects = new Projects();
-  sub(vscode.window.registerTreeDataProvider("arduinoMcpProjects", projects));
-  sub(vscode.commands.registerCommand("arduinoMcp.refreshProjects", () => projects.refresh()));
+  sub(vscode.commands.registerCommand("arduinoMcp.projects", pickProject));
+  const proj = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 101);
+  proj.text = "$(folder-library) Projects";
+  proj.tooltip = "Arduino MCP: all your projects";
+  proj.command = "arduinoMcp.projects";
+  proj.show();
+  sub(proj);
 
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   item.text = "$(dashboard) Project dashboard";
@@ -243,7 +239,7 @@ function activate(context) {
     if (!/\.(ino|h|cpp|c)$/i.test(f) && path.basename(f) !== "wiring.json") return;
     if (!isSketch(dir)) return;
     clearTimeout(timer);
-    timer = setTimeout(() => { check(dir); projects.refresh(); }, 600);
+    timer = setTimeout(() => check(dir), 600);
   }));
   // first check for the open sketch, quietly, once the IDE has settled
   setTimeout(() => { const d = sketchFolder(); if (d && fs.existsSync(path.join(d, "wiring.json"))) check(d, true); }, 8000);

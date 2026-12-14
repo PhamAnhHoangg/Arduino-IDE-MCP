@@ -1,8 +1,8 @@
 {
   "name": "arduino-mcp-dashboard",
   "displayName": "Arduino MCP project dashboard",
-  "description": "Arduino MCP inside Arduino IDE 2: project dashboard beside the code (with Check wiring, Compile, Upload, Live plot buttons), a live wiring check on every save, and a sidebar with all your projects.",
-  "version": "0.3.0",
+  "description": "Arduino MCP inside Arduino IDE 2: project dashboard beside the code (with Check wiring, Compile, Upload, Live plot buttons), a live wiring check on every save, and a Projects list (bottom bar) with all your projects.",
+  "version": "0.3.1",
   "publisher": "phamanhhoangg",
   "license": "MIT",
   "engines": {
@@ -25,37 +25,10 @@
         "category": "Arduino MCP"
       },
       {
-        "command": "arduinoMcp.refreshProjects",
-        "title": "Refresh projects",
-        "category": "Arduino MCP",
-        "icon": "$(refresh)"
+        "command": "arduinoMcp.projects",
+        "title": "Open project",
+        "category": "Arduino MCP"
       }
-    ],
-    "viewsContainers": {
-      "activitybar": [
-        {
-          "id": "arduinoMcp",
-          "title": "Arduino projects",
-          "icon": "media/projects.svg"
-        }
-      ]
-    },
-    "views": {
-      "arduinoMcp": [
-        {
-          "id": "arduinoMcpProjects",
-          "name": "Projects"
-        }
-      ]
-    },
-    "menus": {
-      "view/title": [
-        {
-          "command": "arduinoMcp.refreshProjects",
-          "when": "view == arduinoMcpProjects",
-          "group": "navigation"
-        }
-      ]
-    }
+    ]
   }
 }

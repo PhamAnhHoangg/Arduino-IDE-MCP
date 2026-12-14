@@ -293,7 +293,7 @@ def test_ide_addon_check_finds_wrong_pin_and_rebuilds_dashboard(tmp_path):
     assert (d / "moisture_detector_dashboard.html").exists()
 
 
-def test_ide_addon_package_has_sidebar_and_config(tmp_path, monkeypatch):
+def test_ide_addon_package_has_projects_and_config(tmp_path, monkeypatch):
     import json as _j, zipfile
     import arduino_mcp as m
     monkeypatch.setattr(m.Path, "home", lambda: tmp_path)
@@ -305,6 +305,8 @@ def test_ide_addon_package_has_sidebar_and_config(tmp_path, monkeypatch):
     cfg = _j.loads(z.read("extension/config.json"))
     pkg = _j.loads(z.read("extension/package.json"))
     assert cfg["server"].endswith("arduino_mcp.py") and cfg["python"]
-    assert "arduinoMcpProjects" in str(pkg["contributes"]["views"]) and "extension/media/projects.svg" in z.namelist()
+    # no own sidebar container: Arduino IDE 2.3 hangs at start with one (seen on Windows, add-on 0.3.0)
+    assert not {"viewsContainers", "views"} & set(pkg["contributes"])
+    assert "arduinoMcp.projects" in str(pkg["contributes"]["commands"])
     js = z.read("extension/extension.js").decode()
     assert "windowsHide: true" in js and "preserveFocus: true" in js

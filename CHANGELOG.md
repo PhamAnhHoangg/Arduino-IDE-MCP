@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.2
+- Fix: IDE add-on 0.3.0 made Arduino IDE 2.3 hang at start on a blank window (its own "Arduino
+  projects" sidebar). Add-on 0.3.1 has no sidebar; a **Projects** button in the bottom bar (and
+  Ctrl+Shift+P "Arduino MCP: Open project") lists your projects instead.
+
 ## 0.18.1
 - LTspice run gives up after 20 s with a hint (a first-start dialog can block it); tests never run the real LTspice and don't depend on a full-screen window on the PC.
 - Checked on Windows with LTspice 24.1.2: the whole run takes about 2 s and matches LTspice's own results.
