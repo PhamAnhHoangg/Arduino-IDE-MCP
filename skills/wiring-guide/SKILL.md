@@ -5,6 +5,8 @@ description: This skill should be used when the user wants to know how to wire t
 
 Show and check wiring with the `arduino` tools.
 
+0. Find the project first: pass the name the user says ("moisture detector") as sketch_path; the tools find it in Documents\arduino-mcp-sketches (`project` list shows them all). Use its board, pins and wiring.json; `wiring_steps` with only sketch_path draws the project's saved steps. Never assume a board or pins: if no project matches, show the list and ask.
+
 1. How to wire: `wiring_steps` with the sketch_path, as a 3D breadboard page with Back/Next. Small steps (2-6 wires each). Wire colours match real wires: red = power, black = GND, other colours for signals.
 2. No text labels on or near wires or holes: the colour is enough. Say where each wire goes in the step's title and notes only.
 3. Last step: the USB cable to the laptop (and the battery, if any).

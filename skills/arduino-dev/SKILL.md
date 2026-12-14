@@ -5,6 +5,8 @@ description: This skill should be used when the user wants to write, compile, up
 
 Use the `arduino` tools. Be brief: report results, don't repeat tool output.
 
+0. The user's projects live in Documents\arduino-mcp-sketches. When they name one ("my moisture detector"), pass that name as sketch_path: the tools find the folder. Unsure which: `project` list. Read the project (its sketch, sketch.yaml board and wiring.json) before answering about it. Never guess the board or pins: if it isn't found, show the list and ask.
+
 1. Unsure of a library function? `library` with `name` + `filter`. Never guess.
 2. Every sketch you write starts with a /* */ header in the style of the plugin's examples/moisture_detector/moisture_detector.ino: title + board, LIBRARIES NEEDED (Library Manager names, or "none"), WIRING (part pin -> board pin), WHAT IT DOES, and INDEX: which lines do what ("Lines 26-29  [1] Pins: ..."). Each section in the code starts with the same `// [n] NAME` marker, and each line that isn't obvious gets a short end-of-line comment. Check the line numbers in the INDEX after writing. `check_sketch` until COMPILE OK. One sketch file per task.
 3. `test_on_board` with `expect` (and `send`). Leave port/board empty (auto). Sketch prints markers repeatedly. On FAIL fix and retry; stop after 5 tries.

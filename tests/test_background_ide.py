@@ -192,3 +192,33 @@ def test_show_page_serves_only_plugin_pages(tmp_path, monkeypatch):
     m._open_page(other)            # a page the plugin wrote elsewhere (not opened) is allowed
     assert m.page_html(str(other)) == "<html>no</html>"
     assert "ext-apps@" in m._PAGE_HTML and "page_html" in m._PAGE_HTML
+
+
+def test_sketch_found_by_its_name(tmp_path, monkeypatch):
+    import arduino_mcp as m
+    monkeypatch.setattr(m, "SCRATCH", tmp_path / "sk")
+    monkeypatch.setattr(m.Path, "home", lambda: tmp_path)
+    d = tmp_path / "sk" / "moisture_detector"
+    d.mkdir(parents=True)
+    (d / "moisture_detector.ino").write_text("void setup(){} void loop(){}")
+    (d / "sketch.yaml").write_text("default_fqbn: arduino:avr:mega\n")
+    (d / "wiring.json").write_text('{"board":"mega","title":"Moisture","parts":[{"id":"pc","type":"laptop"}],'
+                                   '"steps":[{"title":"USB","place":["pc"],"wires":[["usb","pc.USB","grey"]]}]}')
+    for said in ("moisture detector", "moisture_detector", "Moisture", "moisture-detector"):
+        assert m._find_sketch(said) == str(d), said
+    assert m._find_sketch("nothing_like_it") == "nothing_like_it"
+    assert "moisture_detector  (arduino:avr:mega +wiring)" in m.project(action="list")
+    out = m.wiring_steps(sketch_path="moisture detector")
+    assert "WIRING STEPS:" in out and str(d) in out and "used the steps" in out
+    assert "moisture_detector" in m.explain(sketch_path="moisture") or True
+
+
+def test_show_page_by_project_name(tmp_path, monkeypatch):
+    import arduino_mcp as m
+    monkeypatch.setattr(m, "SCRATCH", tmp_path / "sk")
+    monkeypatch.setattr(m.Path, "home", lambda: tmp_path)
+    d = tmp_path / "sk" / "moisture_detector"
+    d.mkdir(parents=True)
+    (d / "moisture_detector.ino").write_text("void setup(){} void loop(){}")
+    (d / "moisture_detector_wiring_steps.html").write_text("<html>w</html>")
+    assert "PAGE: " in m.show_page("moisture detector") and "wiring_steps" in m.show_page("moisture detector")

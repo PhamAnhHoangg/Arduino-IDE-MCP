@@ -158,11 +158,39 @@ def _step(text: str):
         pass
 
 
+def _find_sketch(name: str) -> str:
+    """A sketch named the way a person says it ("moisture detector", "moisture_detector",
+    "weather") -> its folder in Documents/arduino-mcp-sketches (or the Arduino sketchbook).
+    Paths that exist are returned unchanged; unknown names too (the tool then says so)."""
+    if not name or Path(name).expanduser().exists():
+        return name
+    want = re.sub(r"[\s\-]+", "_", Path(name).stem.strip().lower())
+    roots = [SCRATCH, Path.home() / "Documents" / "Arduino"]
+    dirs = [d for r in roots if r.is_dir() for d in r.iterdir() if d.is_dir() and any(d.glob("*.ino"))]
+    for test in (lambda d: d.name.lower() == want,
+                 lambda d: d.name.lower().startswith(want),
+                 lambda d: want in d.name.lower()):
+        hits = [d for d in dirs if test(d)]
+        if len(hits) == 1:
+            _step(f"found sketch '{name}' at {hits[0]}")
+            return str(hits[0])
+        if len(hits) > 1:
+            break
+    return name
+
+
+def _sketch_list() -> str:
+    names = sorted(d.name for d in SCRATCH.iterdir() if d.is_dir() and any(d.glob("*.ino"))) if SCRATCH.is_dir() else []
+    return ", ".join(names) or "none"
+
+
 def tool(fn):
     """Register an MCP tool whose reply ends with a 'What I did' step list."""
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         _STEPS.clear()
+        if kwargs.get("sketch_path"):
+            kwargs["sketch_path"] = _find_sketch(kwargs["sketch_path"])
         _live_window()
         with open(LOG_FILE, "a", encoding="utf-8") if LOG_FILE.parent.exists() else open(os.devnull, "w") as f:
             f.write(f"\n[{time.strftime('%H:%M:%S')}] TOOL {fn.__name__} "
@@ -233,7 +261,8 @@ class Sketch:
             raise ValueError("Give sketch_path (a .ino file or folder) or code.")
         p = Path(sketch_path).expanduser().resolve()
         if not p.exists():
-            raise FileNotFoundError(f"Sketch not found: {p}")
+            raise FileNotFoundError(f"Sketch not found: {p}. Sketches in {SCRATCH}: {_sketch_list()}. "
+                                    f"Pass one of these names as sketch_path; don't guess the pins.")
         if p.is_dir():
             inos = sorted(p.glob("*.ino"))
             if not inos:
@@ -1899,16 +1928,28 @@ def check_sketch(code: str = "", sketch_path: str = "", fqbn: str = "", guide: b
 
 
 @tool
-def wiring_steps(steps: list[dict], parts: list[dict] = [], board: str = "mega",
+def wiring_steps(steps: list[dict] = [], parts: list[dict] = [], board: str = "mega",
                  title: str = "Wiring", sketch_path: str = "") -> str:
     """Open a 3D step-by-step breadboard wiring page (Back/Next). steps: [{title, notes[],
     place[part ids], wires[[from,to,color]]}]. Ends: hole 'j10', rail '+top' '-bot' ('-bot:13'),
     board 'pin:10' 'pin:GND', part 'servo.SIG' 'motor.1', chip 'U1.3', 'usb' to 'pc.USB',
     'bat.+' to 'power.jack+'. parts: [{id,type: dip(pins,col)|power|resistor(a,b)|led(a,k,color)|
-    servo|motor|battery9v|laptop|generic(terms,label)}]. Always end with USB-to-laptop (+battery) step."""
+    servo|motor|battery9v|laptop|generic(terms,label)}]. Always end with USB-to-laptop (+battery) step.
+    sketch_path alone (a path or the sketch's name): use that project's saved wiring.json."""
     import wiring3d
+    sp = Path(sketch_path).expanduser() if sketch_path else None
+    folder = (sp if sp.is_dir() else sp.parent) if sp else SCRATCH
+    saved = folder / "wiring.json"
+    if not steps and sp and saved.exists():  # no steps given: use the project's own wiring.json
+        spec = json.loads(saved.read_text(encoding="utf-8"))
+        steps, parts = spec.get("steps", []), parts or spec.get("parts", [])
+        board = spec.get("board", board)
+        if title == "Wiring":
+            title = spec.get("title", folder.name)
+        _step(f"used the steps in {saved}")
+    if not steps:
+        return "Give steps, or a sketch_path whose folder has a wiring.json with steps."
     page = wiring3d.build_html(title, board, list(parts), list(steps))
-    folder = Path(sketch_path).parent if sketch_path else SCRATCH
     folder.mkdir(parents=True, exist_ok=True)
     out = folder / (re.sub(r"\W+", "_", title).strip("_").lower() + "_wiring_steps.html")
     out.write_text(page, encoding="utf-8")
@@ -2213,9 +2254,19 @@ def project(action: str = "new", name: str = "", board: str = "mega", parts: lis
             ros2: bool = False, sketch_path: str = "", folder: str = "") -> str:
     """new: make a project folder (name.ino, sketch.yaml, wiring.json, libraries.lock, README).
     parts: [{id,type,label,pin}] (types as in wiring_steps) or plain names; ros2=True adds the bridge.
-    check (sketch_path): pin conflicts, PWM/interrupt pins, power + shared GND, sketch vs wiring.json."""
+    check (sketch_path): pin conflicts, PWM/interrupt pins, power + shared GND, sketch vs wiring.json.
+    list: the user's projects (name, board, folder). Any sketch_path can be just the project's name."""
     import scaffold
     a = action.lower().strip()
+    if a == "list":
+        rows = []
+        for root in (SCRATCH, Path.home() / "Documents" / "Arduino"):
+            for d in sorted(root.iterdir()) if root.is_dir() else []:
+                if d.is_dir() and any(d.glob("*.ino")):
+                    fq = _sketch_yaml(d).get("default_fqbn", "") or "board not set"
+                    extra = " +wiring" if (d / "wiring.json").exists() else ""
+                    rows.append(f"  {d.name}  ({fq}{extra})  {d}")
+        return "PROJECTS:\n" + ("\n".join(rows) or "  none yet")
     if a == "new":
         root = Path(folder).expanduser() if folder else SCRATCH
         path, made = scaffold.new_project(root, name, board, list(parts), about, ros2)
@@ -2832,7 +2883,14 @@ def _page_ok(path: str) -> Path | None:
 @mcp.tool(meta={"ui": {"resourceUri": PAGE_UI}})
 def show_page(path: str) -> str:
     """Show a page this plugin made (wiring steps, parts/wiring dashboard, plot) inside the chat.
-    path: the .html path from a tool reply."""
+    path: the .html path from a tool reply, or a project name (shows its wiring steps, else its
+    parts page)."""
+    if not path.lower().endswith(".html"):
+        d = Path(_find_sketch(path)).expanduser()
+        if d.is_dir():
+            pages = sorted(d.glob("*_wiring_steps.html")) + sorted(d.glob("*_parts.html"))
+            if pages:
+                path = str(pages[0])
     p = _page_ok(path)
     if not p:
         return f"Can't show {path}: only .html pages this plugin made can be shown."

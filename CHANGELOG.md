@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.1
+- Projects are found by name: "my moisture detector", "moisture_detector" or "moisture" all find
+  Documents\arduino-mcp-sketches\moisture_detector, in every tool that takes sketch_path.
+  `project` action `list` shows your projects with their board. A name that isn't found lists them.
+- `wiring_steps` with only a project name draws that project's saved wiring (wiring.json).
+- Skills: read the project before answering; never guess the board or pins.
+
 ## 0.13.0
 - **Pages inside the chat.** New tool `show_page`: the 3D wiring steps, the wiring dashboard and
   saved plots show as an interactive panel right in the Claude conversation (MCP Apps), instead of

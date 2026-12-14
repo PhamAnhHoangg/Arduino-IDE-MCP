@@ -5,6 +5,7 @@ description: This skill should be used when the user wants to see or record sens
 
 Graph or record sensor values with the `arduino` tools.
 
+0. A project named by the user: pass its name as sketch_path (the tools find it).
 1. The sketch must print numbers each loop, Serial Plotter style: `Serial.print("dist:"); Serial.println(d);` or `23,512`. If it doesn't, add that, then `check_sketch` and `test_on_board`.
 2. Watch live: `plot` with action `start`. Give the user the page link in one line. The page never opens by itself.
 3. Stop when the user is done: `plot` with action `stop`. It saves a CSV and the graph; report min/max/mean in one line, and call `show_page` with the saved graph page so it shows in the chat. Same after `log`.
