@@ -23,8 +23,13 @@ def main() -> int:
     for d in DIRS:
         paths += sorted(p for p in (ROOT / d).rglob("*") if p.is_file() and "__pycache__" not in p.parts)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        for p in paths:
-            z.write(p, p.relative_to(ROOT).as_posix())
+        for p in paths:  # same bytes on every PC: fixed date, mode and line endings
+            data = p.read_bytes()
+            if p.suffix.lower() not in (".png", ".jpg", ".gif", ".ico", ".zip", ".plugin"):
+                data = data.replace(b"\r\n", b"\n")
+            info = zipfile.ZipInfo(p.relative_to(ROOT).as_posix(), date_time=(2020, 1, 1, 0, 0, 0))
+            info.compress_type, info.external_attr = zipfile.ZIP_DEFLATED, 0o644 << 16
+            z.writestr(info, data)
     print(f"built {out.relative_to(ROOT)} v{version} ({len(paths)} files, {out.stat().st_size // 1024} KB)")
     return 0
 
