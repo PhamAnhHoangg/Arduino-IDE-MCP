@@ -150,3 +150,9 @@ def test_library_update(tmp_path):
     first, again = _call(tmp_path, [("library", {"update": True}), ("library", {"update": True})], env)
     assert first.startswith("UPDATED: Servo 1.2.1 -> 1.2.2"), first
     assert again.startswith("All libraries are up to date")
+
+
+def test_ide_exe_from_unquoted_open_command():
+    import arduino_mcp as m
+    assert m._exe_from_cmd(r'E:\Arduino\Arduino IDE\Arduino IDE.exe "%1"') == r"E:\Arduino\Arduino IDE\Arduino IDE.exe"
+    assert m._exe_from_cmd(r'"C:\P F\Arduino IDE\Arduino IDE.exe" "%1"') == r"C:\P F\Arduino IDE\Arduino IDE.exe"

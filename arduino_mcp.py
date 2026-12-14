@@ -777,37 +777,119 @@ def _user_fullscreen() -> bool:
         return False
 
 
-def _ide_exe() -> str | None:
-    """Arduino IDE.exe: env ARDUINO_IDE, the .ino file association, the usual install folders."""
-    cands = [os.environ.get("ARDUINO_IDE", "")]
+_EXE_RE = re.compile(r'^\s*"?(.+?\.exe)', re.I)
+
+
+def _exe_from_cmd(cmd: str) -> str | None:
+    m = _EXE_RE.match(cmd or "")
+    return m.group(1).strip() if m else None
+
+
+def _ide_exe_registry() -> list[str]:
+    """Open commands of .ino (its ProgId, e.g. "ino" or "Arduino.ino"), Uninstall InstallLocation."""
+    out = []
     try:
         import winreg
-        for key in (r"Arduino.ino\shell\open\command", r"Applications\Arduino IDE.exe\shell\open\command"):
-            try:
-                cmd = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, key)
-                m = re.match(r'\s*"([^"]+\.exe)"|\s*(\S+\.exe)', cmd or "", re.I)
-                if m:
-                    cands.append(m.group(1) or m.group(2))
-            except OSError:
-                pass
+    except ImportError:
+        return out
+    H = winreg.HKEY_CLASSES_ROOT
+    progs = ["Arduino.ino", r"Applications\Arduino IDE.exe"]
+    try:
+        progs.insert(0, winreg.QueryValue(H, ".ino"))
+    except OSError:
+        pass
+    for root, sub in ((H, r".ino\OpenWithProgids"),
+                      (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.ino\OpenWithProgids")):
         try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-                                r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.ino\UserChoice") as k:
-                prog = winreg.QueryValueEx(k, "ProgId")[0]
-            cmd = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, prog + r"\shell\open\command")
-            m = re.match(r'\s*"([^"]+\.exe)"|\s*(\S+\.exe)', cmd or "", re.I)
-            if m:
-                cands.append(m.group(1) or m.group(2))
+            with winreg.OpenKey(root, sub) as k:
+                i = 0
+                while True:
+                    progs.append(winreg.EnumValue(k, i)[0])
+                    i += 1
         except OSError:
             pass
-    except ImportError:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.ino\UserChoice") as k:
+            progs.insert(0, winreg.QueryValueEx(k, "ProgId")[0])
+    except OSError:
         pass
+    for prog in dict.fromkeys(p for p in progs if p):
+        try:
+            exe = _exe_from_cmd(winreg.QueryValue(H, prog + r"\shell\open\command"))
+            if exe:
+                out.append(exe)
+        except OSError:
+            pass
+    for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        for base in (r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+                     r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"):
+            try:
+                with winreg.OpenKey(root, base) as k:
+                    for i in range(winreg.QueryInfoKey(k)[0]):
+                        try:
+                            with winreg.OpenKey(k, winreg.EnumKey(k, i)) as app:
+                                if "arduino ide" not in str(winreg.QueryValueEx(app, "DisplayName")[0]).lower():
+                                    continue
+                                loc = winreg.QueryValueEx(app, "InstallLocation")[0]
+                                out.append(os.path.join(loc, "Arduino IDE.exe"))
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+    return out
+
+
+def _ide_exe_running() -> str | None:
+    """Path of a running Arduino IDE (from one of its windows)."""
+    try:
+        wins = _ide_windows()
+        if not wins:
+            return None
+        ctypes, wintypes, user32 = _win()
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(wins[0][0], ctypes.byref(pid))
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, pid.value)   # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return None
+        try:
+            buf, n = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+            return buf.value if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)) else None
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return None
+
+
+def _ide_exe() -> str | None:
+    """Arduino IDE.exe: env ARDUINO_IDE, the remembered path, the .ino file link, Uninstall entry,
+    a running IDE, the usual install folders. Remembered in ~/.arduinoIDE/arduino-mcp.json."""
+    import json as _json
+    memo = Path.home() / ".arduinoIDE" / "arduino-mcp.json"
+    try:
+        saved = _json.loads(memo.read_text(encoding="utf-8")).get("ide_exe", "")
+    except Exception:
+        saved = ""
+    cands = [os.environ.get("ARDUINO_IDE", ""), saved]
+    cands += _ide_exe_registry()
+    cands.append(_ide_exe_running() or "")
     for base in (os.environ.get("LOCALAPPDATA", ""), os.environ.get("ProgramFiles", ""),
                  os.environ.get("ProgramFiles(x86)", "")):
         if base:
             cands += [os.path.join(base, "Programs", "Arduino IDE", "Arduino IDE.exe"),
                       os.path.join(base, "Arduino IDE", "Arduino IDE.exe")]
-    return next((c for c in cands if c and c.lower().endswith(".exe") and os.path.isfile(c)), None)
+    hit = next((c for c in cands if c and c.lower().endswith(".exe") and os.path.isfile(c)
+                and "arduino" in c.lower()), None)
+    if hit and hit != saved:
+        try:
+            memo.parent.mkdir(parents=True, exist_ok=True)
+            data = _json.loads(memo.read_text(encoding="utf-8")) if memo.exists() else {}
+            data["ide_exe"] = hit
+            memo.write_text(_json.dumps(data, indent=1), encoding="utf-8")
+        except Exception:
+            pass
+    return hit
 
 
 def _start_ide(ino: Path) -> None:
