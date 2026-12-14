@@ -6,6 +6,7 @@ import webbrowser
 _HOME = tempfile.mkdtemp(prefix="arduino-mcp-test-home-")
 os.environ["HOME"] = os.environ["USERPROFILE"] = _HOME
 os.environ.pop("ARDUINO_MCP_BROWSER", None)
+os.environ["ARDUINO_MCP_SIM"] = "0"   # no LTspice runs in tests (test_spice turns it on, with a stub)
 
 
 def _no_browser(*a, **k):

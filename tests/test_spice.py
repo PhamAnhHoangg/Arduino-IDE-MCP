@@ -110,7 +110,8 @@ def test_ltspice_tool_simulates_when_ngspice_is_there(tmp_path, monkeypatch):
     d = tmp_path / "moisture_detector"
     shutil.copytree(ROOT / "examples" / "moisture_detector", d)
     (d / "wiring.json").write_text(json.dumps(SPEC))
-    monkeypatch.setattr(spice, "find_ltspice", lambda: None)
+    monkeypatch.setattr(spice, "find_ltspice", lambda: None)   # never the real LTspice in tests
+    monkeypatch.setenv("ARDUINO_MCP_SIM", "1")
     out = m.ltspice(str(d))
     assert "LTspice schematic:" in out and (d / "moisture_detector.asc").exists()
     if shutil.which("ngspice"):

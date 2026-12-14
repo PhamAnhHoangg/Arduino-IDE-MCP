@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.1
+- LTspice run gives up after 20 s with a hint (a first-start dialog can block it); tests never run the real LTspice and don't depend on a full-screen window on the PC.
+- Checked on Windows with LTspice 24.1.2: the whole run takes about 2 s and matches LTspice's own results.
+
 ## 0.18.0
 - **LTspice built in.** `ltspice` (and every dashboard build) now simulates the circuit in LTspice
   in the background, with no window (or ngspice when LTspice isn't installed). The Pro schematic

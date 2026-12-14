@@ -228,7 +228,7 @@ def parse_ltspice_log(text: str) -> tuple[list[str], dict]:
     return steps, res
 
 
-def run(cir_path, timeout: float = 60) -> dict:
+def run(cir_path, timeout: float = 20) -> dict:
     """Simulate NAME.cir in the background (no window): LTspice if installed, else ngspice.
     Returns {simulator, steps: [..], param, values: {measure: [..]}} or {error}."""
     import os
@@ -244,7 +244,9 @@ def run(cir_path, timeout: float = 60) -> dict:
             subprocess.run([lt, "-b", str(cir)], cwd=str(cir.parent), capture_output=True, timeout=timeout,
                            stdin=subprocess.DEVNULL, creationflags=flags)
         except subprocess.TimeoutExpired:
-            return {"error": f"LTspice did not finish in {timeout:.0f} s", "simulator": "LTspice"}
+            return {"error": f"LTspice did not finish in {timeout:.0f} s (it normally takes under 1 s). "
+                             "Open LTspice once by hand: a first-start or update dialog may be waiting.",
+                    "simulator": "LTspice"}
         log = cir.with_suffix(".log")
         if not log.exists():
             return {"error": "LTspice wrote no .log", "simulator": "LTspice"}

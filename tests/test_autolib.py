@@ -67,6 +67,7 @@ def _win_ide(monkeypatch, tmp_path, windows):
     monkeypatch.setattr(m, "_find_ide", lambda hint="", wait=0: seq.pop(0) if seq else None)
     monkeypatch.setattr(m, "_free_ram_gb", lambda: 0.4)
     monkeypatch.setattr(m, "_ide_windows", lambda: [])  # no real windows of this PC
+    monkeypatch.setattr(m, "_user_fullscreen", lambda: False)  # nor its full-screen app
     m._OPENED.clear()
     d = tmp_path / "blink"
     d.mkdir()
