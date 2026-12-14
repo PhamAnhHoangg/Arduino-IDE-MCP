@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.19.0
+- **Ask Claude inside Arduino IDE** (add-on 0.4.0). An "Ask Claude" button (bottom bar and dashboard)
+  opens a chat beside the code. It runs the Claude Code CLI on your PC in the background, in the
+  sketch folder, allowed only to read and edit that sketch. Ask about the code (or the lines you
+  selected) and it answers; ask for a change and it edits the file directly, keeps the explaining
+  header up to date, then the sketch is compiled. Quick buttons: Explain the code, Explain
+  selection, Fix compile errors (sends the compiler output back), Find bugs, New chat, Stop.
+  Needs Claude Code installed and signed in once.
+- Dashboard in the IDE: Simulate jumps to the Pro schematic tab with the chart; the tab you were
+  on stays after a reload; the Code tab is hidden there (the code is right next to it).
+
 ## 0.18.3
 - The simulation cache moved to a hidden `.arduino-mcp/` folder, so Arduino IDE no longer opens it as a tab.
 - IDE add-on 0.3.2: the button row no longer covers the dashboard title.

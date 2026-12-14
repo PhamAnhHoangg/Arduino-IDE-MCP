@@ -310,3 +310,6 @@ def test_ide_addon_package_has_projects_and_config(tmp_path, monkeypatch):
     assert "arduinoMcp.projects" in str(pkg["contributes"]["commands"])
     js = z.read("extension/extension.js").decode()
     assert "windowsHide: true" in js and "preserveFocus: true" in js
+    # Ask Claude: Claude Code CLI headless, edits only, in the sketch folder
+    assert "arduinoMcp.askClaude" in str(pkg["contributes"]["commands"]) and "claude" in cfg
+    assert '"--permission-mode", "acceptEdits"' in js and '"Read,Edit,Write,Glob,Grep"' in js and "cwd: folder" in js

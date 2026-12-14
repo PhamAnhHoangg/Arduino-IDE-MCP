@@ -5,6 +5,9 @@
 //    dashboard and shows a green or red "Wiring" badge in the bottom bar.
 // 3. "Projects" button (bottom bar): all projects in Documents/arduino-mcp-sketches; pick one to open
 //    it in the IDE with its dashboard. (Not a sidebar: Arduino IDE 2.3 hung at start with one.)
+// 4. "Ask Claude" (bottom bar and dashboard): a chat beside the code. Claude (the Claude Code CLI on
+//    this PC, run in the background in the sketch folder) answers questions about the code and edits
+//    it directly; after an edit the sketch is compiled, and errors can go back to Claude in one click.
 // Nothing opens by itself, and nothing takes the keyboard: work runs in a hidden background process
 // (the plugin's own Python, from config.json written at install).
 const vscode = require("vscode");
@@ -78,18 +81,26 @@ padding:6px 10px;background:#0b1226;border-bottom:1px solid #2a3560;font:13px sy
 <button data-a="check">Check wiring</button><button data-a="compile">Compile</button>
 <button data-a="upload">Upload</button><button data-a="plot">Live plot (20 s)</button>
 <button data-a="sim">Simulate (LTspice)</button><button data-a="openlt">Open in LTspice</button>
+<button data-a="claude" style="background:#7c3aed;border-color:#a78bfa">Ask Claude</button>
 <span id="mcpmsg" style="color:#9fb0e0;margin-left:6px"></span></div>
 <pre id="mcpout" style="display:none;margin:0;padding:8px 12px;max-height:30vh;overflow:auto;background:#060b18;
 color:#d8e0ff;font:12px ui-monospace,Consolas,monospace;white-space:pre-wrap;border-bottom:1px solid #2a3560"></pre>
 <style>#mcpbar button{background:#1d2a55;color:#e8ecff;border:1px solid #3a4a85;border-radius:6px;padding:4px 10px;cursor:pointer}
 #mcpbar button:hover{background:#2a3b75}#mcpbar button:disabled{opacity:.5;cursor:wait}</style>
 <script>(function(){const vs=acquireVsCodeApi();const bar=document.getElementById("mcpbar");
+const tabs=()=>[...document.querySelectorAll("nav button")];
+window.addEventListener("load",()=>{tabs().forEach(b=>{if(b.textContent==="Code")b.style.display="none";
+b.addEventListener("click",()=>vs.setState({tab:b.textContent}));});
+const st=vs.getState();const t=st&&tabs().find(b=>b.textContent===st.tab);if(t)t.click();});
 bar.addEventListener("click",e=>{const a=e.target.dataset&&e.target.dataset.a;if(!a)return;
+if(a==="claude"){vs.postMessage({a});return;}
+if(a==="sim")vs.setState({tab:"Pro schematic + LTspice"});
 bar.querySelectorAll("button").forEach(b=>b.disabled=true);document.getElementById("mcpmsg").textContent="working...";
 vs.postMessage({a});});
 document.addEventListener("click",e=>{const d=e.target.closest&&e.target.closest("a.dl");if(!d)return;
 e.preventDefault();vs.postMessage({a:"open",file:d.getAttribute("download")});},true);
 window.addEventListener("message",e=>{const m=e.data||{};if(m.type!=="done")return;
+if(m.tab){vs.setState({tab:m.tab});const t=tabs().find(b=>b.textContent===m.tab);if(t)t.click();}
 bar.querySelectorAll("button").forEach(b=>b.disabled=false);document.getElementById("mcpmsg").textContent=m.title||"";
 const o=document.getElementById("mcpout");o.style.display=m.text?"block":"none";o.textContent=m.text||"";});})();</script>`;
 
@@ -125,6 +136,8 @@ async function action(a) {
     const r = await check(folder);
     title = r && r.ok ? "Wiring OK" : "Wiring problems";
     text = r ? (r.problems || []).map((p) => "- " + p).join("\n") || "Pins and wiring match." : "";
+  } else if (a === "claude") {
+    return chat(folder);
   } else if (a === "openlt") {
     openFile(path.basename(folder) + ".asc");
     title = "Opening in LTspice";
@@ -145,7 +158,7 @@ async function action(a) {
     const page = (text.match(/[A-Za-z]:[\\/][^\s"']+\.html|\/[^\s"']+\.html/) || [])[0];
     if (a === "plot" && page && fs.existsSync(page)) showPage(page, "Live plot");
   }
-  if (panel) panel.webview.postMessage({ type: "done", title, text });
+  if (panel) panel.webview.postMessage({ type: "done", title, text, tab: a === "sim" ? "Pro schematic + LTspice" : undefined });
 }
 
 // "Download" links in the dashboard (LTspice .asc, .cir, .svg): inside the IDE, open the file
@@ -183,6 +196,178 @@ function open(folder) {
   load(folder);
 }
 
+// ---- Ask Claude: a chat beside the code (Claude Code CLI, headless, in the sketch folder) ----
+let chatPanel = null, chatFolder = null, chatSession = null, chatProc = null, lastErrors = "";
+
+function findClaude() {
+  const cands = [config.claude, process.env.CLAUDE_CLI,
+    path.join(os.homedir(), ".local", "bin", process.platform === "win32" ? "claude.exe" : "claude"),
+    process.env.APPDATA && path.join(process.env.APPDATA, "npm", "claude.cmd"),
+    "/usr/local/bin/claude", "/opt/homebrew/bin/claude"];
+  const hit = cands.find((c) => c && fs.existsSync(c));
+  if (hit) return hit;
+  try {
+    const out = cp.execFileSync(process.platform === "win32" ? "where" : "which", ["claude"],
+      { windowsHide: true, encoding: "utf8", timeout: 5000 });
+    return out.split(/\r?\n/).map((l) => l.trim()).find((l) => l && fs.existsSync(l)) || null;
+  } catch (e) { return null; }
+}
+
+const SYSTEM = [
+  "You are inside Arduino IDE 2, helping a beginner with the Arduino sketch in the current folder.",
+  "Answer short and plain. When asked to change or fix code, edit the files directly (Edit tool), keep",
+  "the explaining header at the top of the .ino up to date (libraries needed, wiring, what it does,",
+  "line index with [n] markers), and say in one or two lines what you changed and why.",
+  "The board is in sketch.yaml (default_fqbn) and the wiring in wiring.json, when present.",
+  "Never guess pins: read them from the code and wiring.json. Don't touch other folders."].join(" ");
+
+function chatHtml() {
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;font:13px system-ui,Segoe UI,sans-serif;background:#0f1730;color:#e8ecff;display:flex;flex-direction:column;height:100vh}
+#log{flex:1;overflow:auto;padding:10px 12px}.m{margin:0 0 10px;white-space:pre-wrap;line-height:1.45}
+.you{background:#1d2a55;border-radius:10px;padding:8px 10px}.cl{padding:2px 2px}.step{color:#9fb0e0;font-size:12px}
+.err{color:#ff8a8a}.ok{color:#6ee7a8}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:12px}
+pre{background:#060b18;border-radius:8px;padding:8px;overflow:auto}
+#quick{display:flex;gap:6px;flex-wrap:wrap;padding:6px 12px;border-top:1px solid #2a3560}
+button{background:#1d2a55;color:#e8ecff;border:1px solid #3a4a85;border-radius:6px;padding:4px 10px;cursor:pointer;font:inherit}
+button:hover{background:#2a3b75}button.go{background:#7c3aed;border-color:#a78bfa}
+#in{display:flex;gap:6px;padding:8px 12px 12px}textarea{flex:1;resize:vertical;min-height:44px;background:#060b18;color:#e8ecff;
+border:1px solid #3a4a85;border-radius:8px;padding:8px;font:inherit}</style></head><body>
+<div id="log"><div class="m step">Ask about your code, or tell Claude what to change. It edits the sketch directly,
+then the sketch is compiled. Tip: select lines in the editor first to ask about just those.</div></div>
+<div id="quick"><button data-q="Explain what this sketch does, section by section, for a beginner.">Explain the code</button>
+<button data-q="Explain the lines I selected.">Explain selection</button>
+<button data-q="fix">Fix compile errors</button><button data-q="Review this sketch for bugs and wiring mistakes, and fix what is clearly wrong.">Find bugs</button>
+<button data-q="new">New chat</button><button data-q="stop">Stop</button></div>
+<div id="in"><textarea id="t" placeholder="Ask Claude about this sketch... (Enter = send, Shift+Enter = new line)"></textarea>
+<button class="go" id="send">Send</button></div>
+<script>const vs=acquireVsCodeApi();const log=document.getElementById("log"),t=document.getElementById("t");
+function add(cls,txt){const d=document.createElement("div");d.className="m "+cls;d.textContent=txt;log.appendChild(d);log.scrollTop=1e9;return d}
+let cur=null;
+function send(q){if(!q.trim())return;add("you",q);cur=null;vs.postMessage({q});}
+document.getElementById("send").onclick=()=>{send(t.value);t.value="";};
+t.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send(t.value);t.value="";}});
+document.getElementById("quick").onclick=e=>{const q=e.target.dataset&&e.target.dataset.q;if(!q)return;
+if(q==="new"||q==="stop"||q==="fix"){vs.postMessage({cmd:q});if(q==="new")log.innerHTML="";return;}send(q);};
+window.addEventListener("message",e=>{const m=e.data||{};
+if(m.text){if(!cur)cur=add("cl","");cur.textContent+=m.text;log.scrollTop=1e9;}
+if(m.step){add("step",m.step);cur=null;}
+if(m.done){cur=null;if(m.note)add(m.ok?"ok":"err",m.note);}
+if(m.you)add("you",m.you);});</script></body></html>`;
+}
+
+function chatPost(m) { if (chatPanel) chatPanel.webview.postMessage(m); }
+
+function context() {
+  const ed = vscode.window.activeTextEditor;
+  if (!ed || ed.document.uri.scheme !== "file") return "";
+  const f = path.basename(ed.document.uri.fsPath);
+  const sel = ed.selection;
+  if (sel && !sel.isEmpty) {
+    return `\n\n(The user selected lines ${sel.start.line + 1}-${sel.end.line + 1} of ${f}:\n` +
+      ed.document.getText(sel) + "\n)";
+  }
+  return `\n\n(The user has ${f} open, cursor on line ${ed.selection.active.line + 1}.)`;
+}
+
+function ask(q) {
+  const folder = chatFolder;
+  const claude = findClaude();
+  if (!claude) {
+    chatPost({ done: true, ok: false, note: "Claude Code isn't installed on this PC, so Claude can't run here. " +
+      "Install it (claude.ai/download or: npm install -g @anthropic-ai/claude-code), sign in once, then click Send again." });
+    return;
+  }
+  if (chatProc) { chatPost({ done: true, ok: false, note: "Claude is still answering. Wait, or press Stop." }); return; }
+  const args = ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits",
+    "--allowedTools", "Read,Edit,Write,Glob,Grep", "--append-system-prompt", SYSTEM];
+  if (chatSession) args.push("--resume", chatSession);
+  const shell = /\.cmd$/i.test(claude);
+  const proc = cp.spawn(shell ? `"${claude}"` : claude, shell ? args.map((a) => `"${a.replace(/"/g, '\\"')}"`) : args,
+    { cwd: folder, windowsHide: true, shell, env: process.env });
+  chatProc = proc;
+  let buf = "", edited = false, gotText = false;
+  proc.stdout.on("data", (d) => {
+    buf += d.toString("utf8");
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      if (!line) continue;
+      let ev; try { ev = JSON.parse(line); } catch (e) { continue; }
+      if (ev.session_id) chatSession = ev.session_id;
+      if (ev.type === "assistant" && ev.message && ev.message.content) {
+        for (const c of ev.message.content) {
+          if (c.type === "text" && c.text) { chatPost({ text: (gotText ? "\n" : "") + c.text }); gotText = true; }
+          if (c.type === "tool_use") {
+            const fp = c.input && (c.input.file_path || c.input.path || c.input.pattern) || "";
+            const name = path.basename(String(fp));
+            if (/^(Edit|Write|MultiEdit)$/.test(c.name)) { edited = true; chatPost({ step: `✎ changed ${name}` }); }
+            else chatPost({ step: `… ${c.name === "Read" ? "reading" : "looking at"} ${name}` });
+            gotText = false;
+          }
+        }
+      }
+      if (ev.type === "result" && ev.is_error) chatPost({ done: true, ok: false, note: String(ev.result || "Claude stopped with an error.") });
+    }
+  });
+  let errTxt = "";
+  proc.stderr.on("data", (d) => { errTxt += d.toString("utf8"); });
+  proc.on("close", async (code) => {
+    chatProc = null;
+    if (code && !gotText) {
+      chatPost({ done: true, ok: false, note: (errTxt.trim().split("\n").slice(-3).join("\n")) ||
+        `Claude stopped (code ${code}). If it asks you to sign in, open Claude Code once in a terminal and log in.` });
+      return;
+    }
+    if (!edited) { chatPost({ done: true }); return; }
+    chatPost({ step: "compiling the changed sketch..." });
+    const r = await run(["--ide-run", "check_sketch", JSON.stringify({ sketch_path: folder })], 300000);
+    lastErrors = r.ok ? "" : (r.text || "");
+    if (!r.ok && /^Could not run it/.test(r.text || "")) {
+      chatPost({ done: true, ok: false, note: "Changed. Compiling didn't run here: " + r.text }); return;
+    }
+    chatPost({ done: true, ok: r.ok, note: r.ok ? "✓ Compiles. Save is done; press Upload in the dashboard to try it on the board."
+      : "✗ It doesn't compile yet:\n" + (r.text || "").split("\n").slice(0, 12).join("\n") + "\nPress \"Fix compile errors\"." });
+  });
+  proc.stdin.write(q + context());
+  proc.stdin.end();
+}
+
+function chat(folder) {
+  folder = folder || panelFolder || sketchFolder();
+  if (!folder) { vscode.window.showInformationMessage("Open a sketch first, then ask Claude."); return; }
+  if (chatFolder !== folder) { chatSession = null; }
+  chatFolder = folder;
+  if (!chatPanel) {
+    chatPanel = vscode.window.createWebviewPanel("arduinoMcpClaude", "Ask Claude",
+      { viewColumn: vscode.ViewColumn.Beside, preserveFocus: false },
+      { enableScripts: true, retainContextWhenHidden: true });
+    chatPanel.webview.html = chatHtml();
+    chatPanel.onDidDispose(() => { chatPanel = null; if (chatProc) chatProc.kill(); chatProc = null; });
+    chatPanel.webview.onDidReceiveMessage(async (m) => {
+      if (!m) return;
+      if (m.cmd === "stop") { if (chatProc) { chatProc.kill(); chatProc = null; } chatPost({ done: true, ok: false, note: "Stopped." }); return; }
+      if (m.cmd === "new") { chatSession = null; return; }
+      if (m.cmd === "fix") {
+        let errs = lastErrors;
+        if (!errs) {
+          chatPost({ step: "compiling to find the errors..." });
+          const r = await run(["--ide-run", "check_sketch", JSON.stringify({ sketch_path: chatFolder })], 300000);
+          if (r.ok) { chatPost({ done: true, ok: true, note: "✓ It already compiles: nothing to fix." }); return; }
+          errs = r.text || "";
+        }
+        const q = "The sketch doesn't compile. Fix it. Compiler output:\n" + errs;
+        chatPost({ you: "Fix compile errors" });
+        return ask(q);
+      }
+      if (m.q) ask(m.q);
+    });
+  } else {
+    chatPanel.reveal(vscode.ViewColumn.Beside, false);
+  }
+  chatPanel.title = `Ask Claude: ${path.basename(folder)}`;
+}
+
 // ---- projects list (a quick pick; Arduino IDE 2 hung at start with an own sidebar container) ----
 function projectDirs() {
   try { return fs.readdirSync(SKETCHES).map((d) => path.join(SKETCHES, d)).filter(isSketch).sort(); } catch (e) { return []; }
@@ -215,6 +400,13 @@ function activate(context) {
   sub(vscode.commands.registerCommand("arduinoMcp.checkWiring", () => check(sketchFolder())));
   sub(vscode.commands.registerCommand("arduinoMcp.openProject", openProject));
   sub(vscode.commands.registerCommand("arduinoMcp.projects", pickProject));
+  sub(vscode.commands.registerCommand("arduinoMcp.askClaude", () => chat()));
+  const ai = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 102);
+  ai.text = "$(comment-discussion) Ask Claude";
+  ai.tooltip = "Ask Claude about this sketch; it can fix the code directly";
+  ai.command = "arduinoMcp.askClaude";
+  ai.show();
+  sub(ai);
   const proj = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 101);
   proj.text = "$(folder-library) Projects";
   proj.tooltip = "Arduino MCP: all your projects";
