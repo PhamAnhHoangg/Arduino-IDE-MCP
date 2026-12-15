@@ -97,9 +97,9 @@ def test_asc_is_one_connected_circuit_matching_the_netlist():
     assert "RECTANGLE Normal" in r.asc and ";Arduino Mega" in r.asc and ";sensor module" in r.asc
     for pin in (";D7", ";A0", ";VCC", ";AO", ";GND"):
         assert pin in r.asc, pin
-    # joined only by wires: no net-name labels, one ground symbol
+    # joined by wires (checked above with labels ignored); names only on wires, one ground symbol
     flags = [l for l in asc if l.startswith("FLAG")]
-    assert flags and all(l.endswith(" 0") for l in flags) and len(flags) == 1
+    assert sum(l.endswith(" 0") for l in flags) == 1 and {"A0", "D7"} <= {l.split()[3] for l in flags}
     assert "!.step param Rsoil" in r.asc
     # the divider is one column: R1 straight above R2
     pos = {asc[i + 1].split()[2]: tuple(map(int, asc[i].split()[2:4])) for i, l in enumerate(asc) if l.startswith("SYMBOL")}

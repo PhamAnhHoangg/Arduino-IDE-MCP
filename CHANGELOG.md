@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.20.5
+- LTspice drawing: the D7 and A0 wires carry their names again (plots read V(a0), V(d7), like the netlist); board outline solid and module outline dashed, the same in LTspice and the dashboard.
+
 ## 0.20.4
 - LTspice drawing with the board: the Arduino is drawn as a board block (plain drawing lines, no current: outline, USB socket, its pins D7 / A0 / GND on the edge) with its pin models inside, the sensor as a module block with VCC / AO / GND pins, and only wires between them. No net-name labels; one GND wire along the bottom to one ground symbol; buses nested so wires don't cross. The dashboard draws the same file.
 

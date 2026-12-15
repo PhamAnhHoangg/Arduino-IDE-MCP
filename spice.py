@@ -426,6 +426,7 @@ def _asc(sh: Sheet, board: str = "") -> str:
         for n, px in nets.items():
             pts = sorted(set(px + ([xl[n]] if n in xl else [])))
             wires += [(a, ys[n], b, ys[n]) for a, b in zip(pts, pts[1:])]
+            flags.append((pts[0], ys[n], node(n)))   # names the wire (V(a0) in plots); the wire joins it
     for n in links:
         wires.append((xl[n], yu[n], xl[n], yd[n]))
     for g, px in gin.items():                       # inside a block: all its GND ends on one line
@@ -447,7 +448,7 @@ def _asc(sh: Sheet, board: str = "") -> str:
     for g, members in blocks.items():
         x1 = members[0][1] - 224
         x2 = members[-1][1] + 128
-        art.append(f"RECTANGLE Normal {x1} {edge} {x2} {bottom} {1 if g == 'Arduino' else 2}")
+        art.append(f"RECTANGLE Normal {x1} {edge} {x2} {bottom} {0 if g == 'Arduino' else 1}")   # LTspice: 0 solid, 1 dashed
         if g == "Arduino":   # a board look: the USB socket on the left edge
             art += [f"RECTANGLE Normal {x1 - 80} {edge + 32} {x1} {edge + 96} 0",
                     f"TEXT {x1 - 64} {edge + 64} Left 1 ;USB"]
@@ -525,12 +526,12 @@ def asc_svg(asc: str) -> str:
          f'style="background:{LT_BG};font-family:Arial,Helvetica,sans-serif">',
          f'<rect width="{W}" height="{H}" fill="{LT_BG}"/>']
     for kind, a, b, c, d, style in art:
-        dash = ' stroke-dasharray="12 8"' if style == 2 else ""
+        dash = {1: ' stroke-dasharray="12 8"', 2: ' stroke-dasharray="3 6"'}.get(style, "")
         if kind == "LINE":
             o.append(f'<line x1="{a}" y1="{b}" x2="{c}" y2="{d}" stroke="{LT_SYM}" stroke-width="2"{dash}/>')
         else:
             o.append(f'<rect x="{min(a, c)}" y="{min(b, d)}" width="{abs(c - a)}" height="{abs(d - b)}" fill="none" '
-                     f'stroke="{LT_SYM}" stroke-width="{3 if style == 1 else 2}"{dash}/>')
+                     f'stroke="{LT_SYM}" stroke-width="2.5"{dash}/>')
     for a, b, c, d in wires:
         o.append(f'<line x1="{a}" y1="{b}" x2="{c}" y2="{d}" stroke="{LT_WIRE}" stroke-width="2.5"/>')
     ends = {}
