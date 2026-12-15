@@ -296,7 +296,8 @@ def topics(seconds: float = 4) -> str:
     code, out = ros2(["topic", "list"])
     if code != 0:
         return f"ros2 topic list failed: {out.strip()[:300]}"
-    names = [t for t in out.split() if t.startswith("/arduino/") and not t.endswith("/cmd") and t != "/arduino/health"]
+    names = [t for t in out.split() if t.startswith("/arduino/") and t.count("/") == 2
+             and t not in ("/arduino/health", "/arduino/markers")]
     lines = [f"ROS 2 TOPICS: {', '.join(names) or 'no /arduino topics (is the bridge running?)'}"]
     for t in names:
         c, v = ros2(["topic", "echo", "--once", t, "std_msgs/msg/Float32"], seconds + 6)

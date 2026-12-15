@@ -75,7 +75,10 @@ def soil_rgb(pct: float) -> tuple:
 def world_sdf(parts: dict, board: str = "mega") -> str:
     """A Gazebo (Harmonic) world with the build on a table and a camera looking at it.
     The camera picture goes to the gz topic /arduino/gazebo/image (bridged to ROS 2)."""
-    scene = build_scene(parts, {}, {}, {}, board)
+    scene = build_scene(parts, {}, {"x": {}}, {}, board)
+    for d in scene:                    # a real module board is green, not "unknown" grey
+        if d["ns"] == "parts" and d["type"] == "cube":
+            d["rgba"] = (0.1, 0.5, 0.25, 1)
     boxes = []
     for i, d in enumerate(x for x in scene if x["type"] in ("cube", "sphere") and x["ns"] not in ("bars", "bars_frame")):
         geo = (f"<sphere><radius>{d['scale'][0] / 2:.4f}</radius></sphere>" if d["type"] == "sphere" else
@@ -85,6 +88,8 @@ def world_sdf(parts: dict, board: str = "mega") -> str:
       <link name="{d['ns']}_{d['id']}_{i}"><pose>{d['pos'][0]:.4f} {d['pos'][1]:.4f} {d['pos'][2] + 0.75:.4f} 0 0 0</pose>
         <visual name="v"><geometry>{geo}</geometry>
           <material><diffuse>{r:.2f} {g:.2f} {b:.2f} {a:.2f}</diffuse><ambient>{r * .6:.2f} {g * .6:.2f} {b * .6:.2f} 1</ambient></material></visual></link>""")
+    xs = [d["pos"][0] for d in scene if d["type"] in ("cube", "sphere")]
+    cx = (min(xs) + max(xs)) / 2
     return f"""<?xml version="1.0"?>
 <sdf version="1.9">
   <world name="arduino_project">
@@ -97,7 +102,7 @@ def world_sdf(parts: dict, board: str = "mega") -> str:
         <material><diffuse>0.45 0.32 0.22 1</diffuse><ambient>0.3 0.2 0.15 1</ambient></material></visual></link></model>
     <model name="project"><static>true</static>{''.join(boxes)}
     </model>
-    <model name="camera"><static>true</static><pose>0.1 -0.32 0.98 0 0.6 1.5708</pose>
+    <model name="camera"><static>true</static><pose>{cx:.3f} -0.17 0.86 0 0.55 1.5708</pose>
       <link name="link"><sensor name="cam" type="camera"><always_on>1</always_on><update_rate>10</update_rate>
         <topic>arduino/gazebo/image</topic>
         <camera><horizontal_fov>1.0</horizontal_fov><image><width>640</width><height>480</height></image>
@@ -276,7 +281,8 @@ def camera_cmd(args) -> list:
 def run_ros(args) -> int:
     import rclpy
     from rclpy.node import Node
-    from rclpy.qos import qos_profile_sensor_data
+    from rclpy.qos import qos_profile_sensor_data, QoSProfile, DurabilityPolicy
+    from rclpy.executors import ExternalShutdownException
     from std_msgs.msg import Float32, String
     from visualization_msgs.msg import Marker, MarkerArray
     from geometry_msgs.msg import Point
@@ -304,13 +310,16 @@ def run_ros(args) -> int:
         def watch(self, pid):
             if pid in self.subs or "/" in pid:
                 return
+            latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
             self.subs[pid] = (
                 self.create_subscription(Float32, f"/arduino/{pid}", lambda m, p=pid: self.values.__setitem__(p, m.data), 10),
-                self.create_subscription(Float32, f"/arduino/{pid}/cmd", lambda m, p=pid: self.cmds.__setitem__(p, m.data), 10))
+                self.create_subscription(Float32, f"/arduino/{pid}/cmd", lambda m, p=pid: self.cmds.__setitem__(p, m.data), 10),
+                # the bridge keeps the last command here, so one sent before the view started still counts
+                self.create_subscription(Float32, f"/arduino/{pid}/state", lambda m, p=pid: self.cmds.__setitem__(p, m.data), latched))
 
         def discover(self):          # topics the board adds later (e.g. soil_raw) get watched too
             for name, _ in self.get_topic_names_and_types():
-                if name.startswith("/arduino/") and name.count("/") == 2 and name not in ("/arduino/health", "/arduino/markers"):
+                if name.startswith("/arduino/") and name.count("/") == 2 and name not in ("/arduino/health", "/arduino/markers", "/arduino/camera", "/arduino/gazebo"):
                     self.watch(name.split("/")[2])
 
         def on_health(self, m):
@@ -361,7 +370,7 @@ def run_ros(args) -> int:
     try:
         while rclpy.ok() and (rv is None or rv.poll() is None):    # closing RViz ends the view
             rclpy.spin_once(node, timeout_sec=0.2)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         if rv and rv.poll() is None:

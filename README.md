@@ -319,7 +319,7 @@ Then:
 ```
 python3 ros2/arduino_bridge_node.py --port /dev/ttyACM0 --parts ros2/parts.json
 ros2 topic echo /arduino/health
-ros2 topic pub --once /arduino/servo/cmd std_msgs/msg/Float32 "{data: 90}"
+ros2 topic pub -w 1 --once /arduino/servo/cmd std_msgs/msg/Float32 "{data: 90}"
 ```
 
 Try it without ROS 2: `python ros2/arduino_bridge_node.py --mock < board_output.txt`.

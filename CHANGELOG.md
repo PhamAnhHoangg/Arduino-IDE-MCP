@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.23.1
+- Live view: an LED command sent before or while the view starts is no longer lost: the bridge keeps the last command on /arduino/<id>/state (latched) and the view reads it. No traceback when the view is stopped.
+- Gazebo: the camera sits closer so the build fills the picture; the sensor module is green like the real one.
+- Docs: `ros2 topic pub -w 1 --once` (waits for the bridge; plain --once can be lost). `ros2` topics skips the live-view topics.
+
 ## 0.23.0
 - **New skill `ros2-live-view`: the project live in RViz2, and in Gazebo with a camera.** `ros2` action `view` draws the board and every part (from parts.json) in RViz2: coloured by health, a live bar and number per sensor value, the soil probe brown when dry and blue when wet, the LED glowing when on (also in auto mode), and a status line with all values. If no bridge runs, it starts one (on the pretend board when no port is given, and says so).
 - `camera=0`: the laptop webcam picture in RViz2 (`ros2/camera_pipe.py` captures it on Windows, since WSL can't see the webcam). `gazebo=True`: a Gazebo Harmonic world of the build on a table with a camera looking at it, bridged to ROS 2 and shown in RViz2; `gazebo_gui=True` also opens Gazebo. `view_stop` closes it; `stop` ends bridge and view.

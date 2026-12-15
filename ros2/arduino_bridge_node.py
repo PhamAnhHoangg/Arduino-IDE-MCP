@@ -13,6 +13,7 @@ short text lines. This node turns them into ROS 2 topics:
                                       /diagnostics           diagnostic_msgs/DiagnosticArray
   PC -> board
   @C servo 90                    <-   /arduino/servo/cmd     std_msgs/Float32
+                                      /arduino/servo/state   last command (latched, for the live view)
 
 Run (ROS 2 sourced):   python3 arduino_bridge_node.py --port /dev/ttyACM0 --parts parts.json
 ROS 2 in WSL, board on Windows COM5 (no usbipd needed):
@@ -256,7 +257,7 @@ def run_ros(args, core: BridgeCore) -> int:
             super().__init__("arduino_bridge")
             self.ser = open_link(args, core.expected)
             self.lock = threading.Lock()
-            self.pubs, self.subs = {}, {}
+            self.pubs, self.subs, self.state_pubs = {}, {}, {}
             self.health_pub = self.create_publisher(String, "/arduino/health", 10)
             self.diag_pub = self.create_publisher(DiagnosticArray, "/diagnostics", 10)
             self.create_timer(1.0, self.tick)
@@ -276,6 +277,12 @@ def run_ros(args, core: BridgeCore) -> int:
         def send(self, pid, value):
             with self.lock:
                 self.ser.write(f"@C {pid} {value:g}\n".encode())
+            # the last command, kept for late joiners (the live view): /arduino/<id>/state
+            if pid not in self.state_pubs:
+                from rclpy.qos import QoSProfile, DurabilityPolicy
+                self.state_pubs[pid] = self.create_publisher(
+                    Float32, f"/arduino/{pid}/state", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+            self.state_pubs[pid].publish(Float32(data=float(value)))
 
         def reader(self):
             buf = b""

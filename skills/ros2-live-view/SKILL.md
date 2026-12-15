@@ -12,7 +12,8 @@ Show an Arduino project live in ROS 2 with the `arduino` tools. RViz2 draws the 
    - The laptop webcam picture: camera=0 (captured on Windows and passed into WSL; says if OpenCV or the camera is missing, or another app uses it).
    - Gazebo: gazebo=True runs a Gazebo world of the build on a table with a camera looking at it; its picture shows in RViz2. gazebo_gui=True also opens the Gazebo window. Gazebo is heavy: on a PC with little free RAM, offer RViz2 only first.
 4. Reply in one or two lines: what is shown, whether the values are real or pretend, how to close it (close the RViz2 window, or `ros2` action `view_stop`). Ask the user for a screenshot only if they want one in the chat.
-5. Values don't move: `ros2` action `topics` shows what ROS 2 receives; `ros2` check explains parts that don't answer. Errors: read ros2/view.log and ros2/bridge.log in the project folder.
-6. Done: `ros2` action `view_stop`; `ros2` action `stop` ends the bridge and the view.
+5. Switching a part from ROS 2 by hand: `ros2 topic pub -w 1 --once /arduino/led/cmd std_msgs/msg/Float32 "{data: 1}"` (-w 1 waits for the bridge; plain --once can be lost).
+6. Values don't move: `ros2` action `topics` shows what ROS 2 receives; `ros2` check explains parts that don't answer. Errors: read ros2/view.log and ros2/bridge.log in the project folder.
+7. Done: `ros2` action `view_stop`; `ros2` action `stop` ends the bridge and the view.
 
 Never close the user's other apps; never move their mouse or keyboard focus. Uploading to the board still needs the user's OK.
