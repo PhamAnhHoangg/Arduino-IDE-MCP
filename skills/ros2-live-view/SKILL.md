@@ -7,7 +7,7 @@ Show an Arduino project live in ROS 2 with the `arduino` tools. RViz2 draws the 
 
 0. A project named by the user: pass its name as sketch_path. Never guess the board.
 1. The sketch must use RosBridge (`#include "RosBridge.h"`, bridge.sensor / bridge.data / bridge.actuator). If it doesn't, `ros2` setup and add the calls (see the arduino-dev skill), keep the header index correct, then `check_sketch`.
-2. Open the view only because the user asked for it (it opens windows): `ros2` action `view` with sketch_path. With the board plugged in, pass its port (e.g. COM5) so the bridge runs on the real board. Without a port the bridge starts with a PRETEND board: say so in the reply, every time.
+2. Open the view only because the user asked for it: the RViz2 window comes to the front (WSLg windows can't be kept behind), so say so one line before. `ros2` action `view` with sketch_path. With the board plugged in, pass its port (e.g. COM5) so the bridge runs on the real board. Without a port the bridge starts with a PRETEND board: say so in the reply, every time.
 3. Camera:
    - The laptop webcam picture: camera=0 (captured on Windows and passed into WSL; says if OpenCV or the camera is missing, or another app uses it).
    - Gazebo: gazebo=True runs a Gazebo world of the build on a table with a camera looking at it; its picture shows in RViz2. gazebo_gui=True also opens the Gazebo window. Gazebo is heavy: on a PC with little free RAM, offer RViz2 only first.

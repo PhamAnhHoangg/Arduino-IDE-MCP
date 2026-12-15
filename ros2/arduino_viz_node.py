@@ -120,7 +120,7 @@ def build_scene(parts: dict, values: dict, health: dict, cmds: dict, board: str 
                 rgba=(0.75, 0.75, 0.78, 1)),     # USB socket
            dict(ns="board", id=2, type="cube", pos=(0.01, 0, 0.0025), scale=(0.018, 0.018, 0.002),
                 rgba=(0.1, 0.1, 0.12, 1)),       # the chip
-           dict(ns="board", id=3, type="text", pos=(0, -bh / 2 - 0.008, 0.004), scale=(0, 0, 0.007),
+           dict(ns="board", id=3, type="text", pos=(0, -bh / 2 - 0.012, 0.004), scale=(0, 0, 0.012),
                 rgba=(1, 1, 1, 1), text=name)]
     # group sub-topics under their part: soil_raw and soil_dry belong to soil
     roots = [p for p in parts if p.split("_")[0] == p or p.split("_")[0] not in parts]
@@ -158,7 +158,7 @@ def build_scene(parts: dict, values: dict, health: dict, cmds: dict, board: str 
                     out.append(dict(ns="probe", id=base + (k > 0), type="cube", pos=(x + 0.005 * k, y - 0.005, -0.02),
                                     scale=(0.003, 0.002, 0.04), rgba=(0.85, 0.7, 0.3, 1)))
             label = part.get("label") or root
-        out.append(dict(ns="labels", id=base, type="text", pos=(x, y - 0.03, 0.004), scale=(0, 0, 0.006),
+        out.append(dict(ns="labels", id=base, type="text", pos=(x, y - 0.035 - 0.014 * (i % 2), 0.004), scale=(0, 0, 0.011),
                         rgba=(1, 1, 1, 1), text=f"{label} [{state or '...'}]"))
         # one live bar per value that belongs to this part
         subs = [k for k in sorted(values) if k == root or k.split("_")[0] == root]
@@ -171,13 +171,14 @@ def build_scene(parts: dict, values: dict, health: dict, cmds: dict, board: str 
                             rgba=(*STATE_RGB.get(hk, rgb), 0.95)))
             out.append(dict(ns="bars_frame", id=base + j, type="cube", pos=(bx, y + 0.03, BAR_H / 2),
                             scale=(0.009, 0.009, BAR_H), rgba=(1, 1, 1, 0.12)))
-            out.append(dict(ns="values", id=base + j, type="text", pos=(bx, y + 0.03, BAR_H + 0.006 + 0.007 * (j % 2)),
-                            scale=(0, 0, 0.005), rgba=(1, 1, 0.6, 1), text=f"{k.split('_', 1)[-1] if k != root else root} {txt}"))
+            out.append(dict(ns="values", id=base + j, type="text", pos=(bx, y + 0.03, BAR_H + 0.01 + 0.012 * j),
+                            scale=(0, 0, 0.01), rgba=(1, 1, 0.6, 1), text=f"{k.split('_', 1)[-1] if k != root else root} {txt}"))
             status.append(f"{k} {txt}")
         if not subs:
             status.append(f"{root} {state or '...'}")
-    out.append(dict(ns="status", id=0, type="text", pos=(bw / 2, 0, 0.11), scale=(0, 0, 0.007), rgba=(1, 1, 1, 1),
-                    text="  |  ".join(status) or "waiting for the board..."))
+    right = bw / 2 + 0.04 + GAP * max(len(roots) - 1, 0)
+    out.append(dict(ns="status", id=0, type="text", pos=((-bw / 2 + right) / 2, 0, 0.13 + 0.006 * len(status)),
+                    scale=(0, 0, 0.011), rgba=(1, 1, 1, 1), text="\n".join(status) or "waiting for the board..."))
     return out
 
 
@@ -230,9 +231,9 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 0.42
+      Distance: 0.3
       Focal Point:
-        X: 0.09
+        X: 0.05
         Y: 0
         Z: 0.02
       Pitch: 0.75
@@ -299,6 +300,17 @@ def run_ros(args) -> int:
             self.create_timer(0.2, self.draw)
             self.create_timer(2.0, self.discover)
             self.t0 = time.time()
+            try:     # the "arduino" frame exists for RViz (no "Global Status: Warn")
+                from tf2_ros import StaticTransformBroadcaster
+                from geometry_msgs.msg import TransformStamped
+                tf = TransformStamped()
+                tf.header.frame_id, tf.child_frame_id = "map", FRAME
+                tf.header.stamp = self.get_clock().now().to_msg()
+                tf.transform.rotation.w = 1.0
+                self.tf = StaticTransformBroadcaster(self)
+                self.tf.sendTransform(tf)
+            except ImportError:
+                pass
             for pid in parts:
                 self.watch(pid)
             if args.camera is not None:

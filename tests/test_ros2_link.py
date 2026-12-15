@@ -152,7 +152,7 @@ def test_live_view_scene_has_board_parts_bars_and_status():
     assert led["rgba"][0] == 1.0                                            # lit
     soil = next(d for d in sc if d["ns"] == "parts" and d["type"] == "cube")
     assert soil["rgba"][2] > soil["rgba"][0]                                # wet = blue
-    assert "|" in next(d for d in sc if d["ns"] == "status")["text"]
+    assert next(d for d in sc if d["ns"] == "status")["text"].count("\n") == 3   # one line per value
 
 
 def test_led_auto_follows_dry_flag():

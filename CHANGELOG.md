@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.23.2
+- RViz2 view easier to read: labels and values about twice as big, values stacked so they don't overlap, the status list above the build (one line per value), camera closer. The "arduino" frame is published, so RViz shows no "Global Status: Warn". The RViz2 window comes to the front when it opens (WSLg), so the skill says so first.
+
 ## 0.23.1
 - Live view: an LED command sent before or while the view starts is no longer lost: the bridge keeps the last command on /arduino/<id>/state (latched) and the view reads it. No traceback when the view is stopped.
 - Gazebo: the camera sits closer so the build fills the picture; the sensor module is green like the real one.
