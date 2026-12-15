@@ -3366,8 +3366,8 @@ h3{{margin:16px 0 6px;font-size:14px;color:var(--mut)}}pre{{background:var(--car
 iframe{{width:100%;height:max(640px,calc(100vh - 130px));border:0;border-radius:10px;background:#fff}}
 .svgbox{{background:#fff;border-radius:10px;padding:8px;overflow:auto}}.svgbox svg{{max-width:100%;height:auto}}
 .dls{{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}}.dl{{background:var(--card);color:var(--fg);padding:7px 12px;border-radius:8px;text-decoration:none;border:1px solid var(--line)}}
-.dl:hover{{background:rgba(52,209,191,.18)}}.sim{{border-collapse:collapse;margin-top:10px}}.sim td,.sim th{{border:1px solid var(--line);padding:5px 10px;text-align:right}}
-.sim th{{color:var(--mut);font-weight:600}}.mut{{color:var(--mut)}}.badtxt{{color:#ff8a8a}}ul{{margin:0;padding-left:20px;color:var(--mut)}}
+.dl:hover{{background:rgba(52,209,191,.18)}}.sim{{border-collapse:collapse;margin-top:10px;background:rgba(5,14,19,.92);border-radius:8px;overflow:hidden}}.sim td,.sim th{{border:1px solid rgba(110,210,195,.45);padding:6px 12px;text-align:right;color:#f2fbf9;font-weight:500}}
+.sim th{{color:#7ee8da;font-weight:700;background:rgba(52,209,191,.14)}}.mut{{color:var(--mut)}}.badtxt{{color:#ff8a8a}}ul{{margin:0;padding-left:20px;color:var(--mut)}}
 .code{{border-collapse:collapse;font:12px ui-monospace,Consolas,monospace;width:100%}}
 .code td{{padding:0 8px;white-space:pre;vertical-align:top}}.code td:first-child{{color:var(--mut);text-align:right;user-select:none;width:1%}}
 </style></head><body><header><h1>{e(name)}</h1><div class="sub">{e(board)} · project dashboard</div></header>

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.20.3
+- The simulation numbers table on the Pro tab is easier to read (solid dark background, bright text and borders).
+
 ## 0.20.2
 - LTspice, take two: the .asc is one wired circuit laid out like a hand-drawn schematic (pin D7 source → 10k module resistor → A0 → soil probe → GND, the A0 input hanging off the A0 joint), no boxes, no net-name-only joins, notes and directives below.
 - The dashboard's Pro schematic is now that same .asc drawn the way LTspice shows it (grey sheet, navy symbols, blue wires, ground triangles, junction dots), so it matches LTspice exactly.
