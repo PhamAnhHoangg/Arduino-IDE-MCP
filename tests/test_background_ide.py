@@ -328,6 +328,10 @@ def test_ask_claude_signs_in_without_a_terminal(tmp_path):
     (tmp_path / "demo" / "demo.ino").write_text("void setup(){}\nvoid loop(){}\n")
     fake = root / "tests" / "js" / "fake_claude.js"
     fake.chmod(0o755)
+    if os.name == "nt":       # Windows can't start a .js directly: use a .cmd, like npm's claude.cmd
+        cmd = tmp_path / "claude.cmd"
+        cmd.write_text(f'@node "{fake}" %*\r\n')
+        fake = cmd
     env = {**os.environ, "FAKE_CLAUDE_DIR": str(tmp_path), "CLAUDE_CLI": str(fake)}
     out = subprocess.run(["node", str(root / "tests" / "js" / "chat_harness.js"), str(tmp_path / "demo")],
                          capture_output=True, text=True, env=env, timeout=60, stdin=subprocess.DEVNULL).stdout
