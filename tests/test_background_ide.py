@@ -363,3 +363,20 @@ def test_own_picture_goes_behind_dashboard_and_chat(tmp_path):
     r = run()
     assert "data:image/png;base64," in r["css"] and "rgba(7,19,26" in r["css"]   # tinted, readable
     assert r["css"] in r["bar"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_dashboard_background_button_picture_darkness_presets(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    (tmp_path / "Documents" / "arduino-mcp-sketches").mkdir(parents=True)
+    (tmp_path / "pics").mkdir()
+    pic = tmp_path / "pics" / "me.jpg"
+    pic.write_bytes(b"\xff\xd8\xff fake jpeg")
+    env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+    r = json.loads(subprocess.run(["node", str(root / "tests" / "js" / "bg_harness.js"), str(pic)], capture_output=True,
+                                  text=True, env=env, timeout=30, stdin=subprocess.DEVNULL).stdout.strip().splitlines()[-1])
+    assert r["bar"]
+    assert r["pick"] == "Background: your picture" and "data:image/jpeg;base64," in r["pickCss"] and "0.55" in r["pickCss"]
+    assert r["preset"] == "Background: Sunset" and "#2b1055" in r["presetCss"] and "data:image" not in r["presetCss"]
+    assert "background.jpg" not in r["picLeft"] and pic.exists()     # our copy goes, the user's own file stays
+    assert r["reset"] == "Background: teal dot grid" and r["resetCss"] == ""

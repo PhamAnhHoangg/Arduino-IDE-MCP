@@ -82,7 +82,7 @@ padding:7px 10px;background:rgba(7,19,26,.86);backdrop-filter:blur(8px);border-b
 <button data-a="check">Check wiring</button><button data-a="compile">Compile</button>
 <button data-a="plot">Live plot (20 s)</button>
 <button data-a="sim">Simulate (LTspice)</button><button data-a="openlt">Open in LTspice</button>
-<button data-a="claude" class="ai">✦ Ask Claude</button>
+<button data-a="claude" class="ai">✦ Ask Claude</button><button data-a="bg" title="Put your own picture behind the dashboard and the chat">🖼 Background</button>
 <span id="mcpmsg" style="color:#8fbcb8;margin-left:6px"></span></div>
 <pre id="mcpout" style="display:none;margin:0;padding:8px 12px;max-height:30vh;overflow:auto;background:#050e13;
 color:#d6efe9;font:12px ui-monospace,Consolas,monospace;white-space:pre-wrap;border-bottom:1px solid rgba(110,210,195,.25)"></pre>
@@ -113,14 +113,85 @@ function backgroundFile() {
   const cands = [config.background].concat(Object.keys(BG_TYPES).map((e) => path.join(SKETCHES, "background" + e)));
   return cands.find((f) => f && BG_TYPES[path.extname(f).toLowerCase()] && fs.existsSync(f)) || null;
 }
+const BG_PRESETS = {
+  plain: ["Plain dark", "#0b1116"],
+  space: ["Deep space", "radial-gradient(1000px 600px at 80% 0%,rgba(124,58,237,.45),transparent 60%),radial-gradient(800px 600px at 0% 100%,rgba(14,165,233,.35),transparent 60%),#05060f"],
+  sunset: ["Sunset", "linear-gradient(160deg,#2b1055 0%,#7a1f4a 55%,#c2410c 100%)"],
+  forest: ["Forest", "linear-gradient(160deg,#071a12 0%,#0f3b2a 60%,#14532d 100%)"],
+  pcb: ["Circuit board", "repeating-linear-gradient(90deg,rgba(250,204,21,.07) 0 2px,transparent 2px 46px),repeating-linear-gradient(0deg,rgba(250,204,21,.07) 0 2px,transparent 2px 46px),#0b3b24"],
+};
+const BG_PRESET_FILE = () => path.join(SKETCHES, "background-preset.txt");
+const BG_TINT_FILE = () => path.join(SKETCHES, "background-darken.txt");
 function backgroundCss() {
   const f = backgroundFile();
-  if (!f) return "";
+  if (!f) {
+    let id = ""; try { id = fs.readFileSync(BG_PRESET_FILE(), "utf8").trim(); } catch (e) { }
+    return BG_PRESETS[id] ? `<style>html body{background:${BG_PRESETS[id][1]} fixed !important}</style>` : "";
+  }
   try {
     if (fs.statSync(f).size > 15 * 1024 * 1024) return "";
     const uri = `data:${BG_TYPES[path.extname(f).toLowerCase()]};base64,` + fs.readFileSync(f).toString("base64");
-    return `<style>html body{background:linear-gradient(rgba(7,19,26,.66),rgba(7,19,26,.82)),url("${uri}") center/cover fixed no-repeat !important}</style>`;
+    let t = 0.74; try { t = Math.min(0.95, Math.max(0, parseFloat(fs.readFileSync(BG_TINT_FILE(), "utf8")))) || 0; } catch (e) { }
+    return `<style>html body{background:linear-gradient(rgba(7,19,26,${t.toFixed(2)}),rgba(7,19,26,${Math.min(0.95, t + 0.12).toFixed(2)})),url("${uri}") center/cover fixed no-repeat !important}</style>`;
   } catch (e) { return ""; }
+}
+
+// The dashboard's Background button: pick a picture on this PC (or go back to the built-in look).
+// The picture is copied to the projects folder as background.<ext>, so it stays when the original moves.
+async function chooseBackground() {
+  const cur = backgroundFile();
+  const items = [{ label: "$(file-media) Choose a picture from this PC...", id: "pick" }]
+    .concat(cur ? [{ label: "$(color-mode) Darken my picture more or less...", id: "tint" }] : [])
+    .concat([
+    { label: "$(paintcan) Teal dot grid", description: "built-in look", id: "reset" }])
+    .concat(Object.entries(BG_PRESETS).map(([id, v]) => ({ label: "$(paintcan) " + v[0], id: "preset:" + id })));
+  const pick = await vscode.window.showQuickPick(items, { placeHolder: "Background for the dashboard and Ask Claude" + (cur ? ` (now: ${path.basename(cur)})` : "") });
+  if (!pick) return "";
+  const dropPicture = () => {    // only our own background.* copies in the projects folder
+    for (const e of Object.keys(BG_TYPES)) { const o = path.join(SKETCHES, "background" + e); if (fs.existsSync(o)) fs.unlinkSync(o); }
+    config.background = "";
+  };
+  const askTint = async () => {
+    const lv = await vscode.window.showQuickPick([
+      { label: "Light", description: "picture shows strongly (text may be harder to read)", v: "0.35" },
+      { label: "Medium", v: "0.55" }, { label: "Strong", description: "recommended", v: "0.74" },
+      { label: "Very strong", description: "picture barely shows", v: "0.88" }], { placeHolder: "How much to darken the picture, so the text stays readable" });
+    if (lv) fs.writeFileSync(BG_TINT_FILE(), lv.v);
+  };
+  if (pick.id === "tint") { await askTint(); refreshBackground(); return "Background: darkness changed"; }
+  if (pick.id.startsWith("preset:")) {
+    dropPicture();
+    fs.mkdirSync(SKETCHES, { recursive: true });
+    fs.writeFileSync(BG_PRESET_FILE(), pick.id.slice(7));
+    refreshBackground();
+    return "Background: " + BG_PRESETS[pick.id.slice(7)][0];
+  }
+  if (pick.id === "pick") {
+    const got = await vscode.window.showOpenDialog({ canSelectMany: false, openLabel: "Use as background",
+      filters: { Pictures: Object.keys(BG_TYPES).map((e) => e.slice(1)) } });
+    if (!got || !got.length) return "";
+    const src = got[0].fsPath, ext = path.extname(src).toLowerCase();
+    if (!BG_TYPES[ext]) { vscode.window.showWarningMessage("Pick a .jpg, .png, .webp or .gif picture."); return ""; }
+    if (fs.statSync(src).size > 15 * 1024 * 1024) { vscode.window.showWarningMessage("That picture is over 15 MB: pick a smaller one."); return ""; }
+    fs.mkdirSync(SKETCHES, { recursive: true });
+    for (const e of Object.keys(BG_TYPES)) {    // only our own background.* copies are replaced
+      const old = path.join(SKETCHES, "background" + e);
+      if (old !== path.join(SKETCHES, "background" + ext) && fs.existsSync(old)) fs.unlinkSync(old);
+    }
+    fs.copyFileSync(src, path.join(SKETCHES, "background" + ext));
+    try { fs.unlinkSync(BG_PRESET_FILE()); } catch (e) { }
+    await askTint();
+  } else {
+    dropPicture();
+    try { fs.unlinkSync(BG_PRESET_FILE()); } catch (e) { }
+  }
+  refreshBackground();
+  return pick.id === "pick" ? "Background: your picture" : "Background: teal dot grid";
+}
+
+function refreshBackground() {
+  if (panel && panelFolder) load(panelFolder);
+  if (chatPanel) chatPanel.webview.postMessage({ bg: backgroundCss() || "none" });
 }
 
 function withBar(html) {
@@ -158,6 +229,9 @@ async function action(a) {
     text = r ? (r.problems || []).map((p) => "- " + p).join("\n") || "Pins and wiring match." : "";
   } else if (a === "claude") {
     return chat(folder);
+  } else if (a === "bg") {
+    title = await chooseBackground();
+    if (!title) { if (panel) panel.webview.postMessage({ type: "done", title: "", text: "" }); return; }
   } else if (a === "openlt") {
     openFile(path.basename(folder) + ".asc");
     title = "Opening in LTspice";
@@ -272,6 +346,8 @@ if(m.text){if(!cur)cur=add("cl","");cur.textContent+=m.text;log.scrollTop=1e9;}
 if(m.step){add("step",m.step);cur=null;}
 if(m.done){cur=null;if(m.note)add(m.ok?"ok":"err",m.note);}
 if(m.you)add("you",m.you);
+if(m.bg){let st=document.getElementById("ownbg");if(!st){st=document.createElement("div");st.id="ownbg";document.head.appendChild(st);}
+st.innerHTML=m.bg==="none"?"":m.bg;}
 if(m.login)document.getElementById("signin").style.display="block";
 if(m.signedIn)document.getElementById("signin").style.display="none";
 if(m.link){const d=add("step","");const a=document.createElement("a");a.href="#";a.dataset.u=m.link;a.textContent=m.label||m.link;
@@ -430,7 +506,7 @@ function chat(folder) {
     chatPanel = vscode.window.createWebviewPanel("arduinoMcpClaude", "Ask Claude",
       { viewColumn: vscode.ViewColumn.Beside, preserveFocus: false },
       { enableScripts: true, retainContextWhenHidden: true });
-    chatPanel.webview.html = chatHtml().replace("</head>", backgroundCss() + "</head>");
+    chatPanel.webview.html = chatHtml().replace("</head>", '<div id="ownbg">' + backgroundCss() + "</div></head>");
     const cl = findClaude();     // not signed in yet: show the Sign in button right away
     if (cl) signedIn(cl).then((ok) => { if (ok === false) chatPost({ login: true }); });
     chatPanel.onDidDispose(() => { chatPanel = null; if (chatProc) chatProc.kill(); chatProc = null; });
@@ -533,4 +609,4 @@ function activate(context) {
 
 function deactivate() { if (watcher) watcher.close(); }
 
-module.exports = { activate, deactivate, _chat: chat, _withBar: withBar, _chatHtml: chatHtml, _backgroundCss: backgroundCss };
+module.exports = { activate, deactivate, _chat: chat, _withBar: withBar, _chatHtml: chatHtml, _backgroundCss: backgroundCss, _chooseBackground: chooseBackground };

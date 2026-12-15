@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.20.1
+- **Background button on the dashboard** (IDE add-on 0.5.1): choose a picture from your PC, or a ready-made look (teal dot grid, plain dark, deep space, sunset, forest, circuit board). For a picture you pick how much it is darkened so the text stays readable. The choice is remembered (a copy of the picture is kept in the projects folder as background.<ext>) and used by the dashboard and the Ask Claude chat.
+
 ## 0.20.0
 - **Ask Claude without a terminal** (IDE add-on 0.5.0): when Claude isn't signed in, the chat panel shows a **Sign in** button. It runs the sign-in hidden and opens claude.ai in the browser (a link is shown too); if claude.ai shows a code, paste it in the chat box. Fixed: after a "not signed in" answer the next Send was refused with "Claude is still answering".
 - **LTspice model complete**: the `.asc` is now one connected circuit: the Arduino's pins (sources, ADC inputs, built-in LED) inside a U1 Arduino box, the sensor module in a dashed box, real wires between them, GND symbols, and the part notes and directives listed below the drawing, so no text overlaps. A test checks that every wire in the drawing joins exactly the pins the netlist joins.
