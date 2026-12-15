@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.20.2
+- LTspice, take two: the .asc is one wired circuit laid out like a hand-drawn schematic (pin D7 source → 10k module resistor → A0 → soil probe → GND, the A0 input hanging off the A0 joint), no boxes, no net-name-only joins, notes and directives below.
+- The dashboard's Pro schematic is now that same .asc drawn the way LTspice shows it (grey sheet, navy symbols, blue wires, ground triangles, junction dots), so it matches LTspice exactly.
+- The board's own LED (pin 13, `builtin: true`) is left out of the SPICE model and schematic: it's on the Arduino, not a part you wire.
+
 ## 0.20.1
 - **Background button on the dashboard** (IDE add-on 0.5.1): choose a picture from your PC, or a ready-made look (teal dot grid, plain dark, deep space, sunset, forest, circuit board). For a picture you pick how much it is darkened so the text stays readable. The choice is remembered (a copy of the picture is kept in the projects folder as background.<ext>) and used by the dashboard and the Ask Claude chat.
 

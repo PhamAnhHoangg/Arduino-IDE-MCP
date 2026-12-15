@@ -2,10 +2,8 @@
 
 Gives three things for the same circuit:
 - NAME.cir  SPICE netlist (LTspice, ngspice, Qucs-S, KiCad's simulator, PSpice).
-- NAME.asc  LTspice schematic drawn as one connected circuit: the Arduino pins inside a U1 box,
-            each module in a dashed box, real wires between them, GND symbols, ready to Run.
-- an SVG    drawn in the usual EE style: Arduino as a chip box with pin numbers, parts with
-            reference and value, 5V/3.3V power arrows, GND symbols, net labels.
+- NAME.asc  LTspice schematic drawn as one connected circuit: real wires, GND symbols, ready to Run.
+- an SVG    the same .asc drawn the way LTspice shows it, for the dashboard.
 
 Arduino pins are modelled as what they do: an OUTPUT pin is a voltage source (HIGH 5 V, PWM a
 pulse train), an INPUT pin is a 100 Mohm load (an ADC input), supply pins are DC sources.
@@ -141,22 +139,15 @@ def from_wiring(spec: dict, sketch_src: str = "", pins: dict | None = None, titl
     notes = [n.replace("Falstad", "SPICE") for n in res.notes
              if "INPUT in the sketch" not in n and "missing 'a'" not in n]
     states, inputs = fz.sketch_pins(sketch_src)
-    for led in spec.get("parts", []):   # the board's own LED (pin 13 on Uno/Mega): 1k + LED on the board
-        if led.get("type") == "led" and led.get("builtin") and led.get("pin"):
-            pin = fz._board_pin(str(led["pin"]))
-            mid = f"{node(pin)}_LED"
-            if not any(p.board and p.a == pin for p in sh.parts):
-                v, _ = _src_value(fz._src_args(*_kind(states.get(pin, "high"))))
-                sh.parts.append(Part("V", sh._ref("V"), pin, "GND", v, f"pin {pin} {states.get(pin, 'high')}", board=True))
-            sh.parts.append(Part("R", sh._ref("R"), pin, mid, "1k", "On the Arduino board: LED resistor"))
-            sh.parts.append(Part("D", sh._ref("D"), mid, "GND", "LED_RED", "On the Arduino board: built-in LED"))
+    # the board's own LED (builtin: true) is on the Arduino, not a part of this circuit: left out
     nets = {n for p in sh.parts for n in (p.a, p.b)}
     for p in sorted(inputs):
         if p in nets:     # an ADC / digital input: a 100 Mohm load, so the node is defined
             sh.parts.append(Part("R", sh._ref("R"), p, "GND", "100Meg", f"pin {p} input", board=True))
     if not any(p.board for p in sh.parts) and not sh.parts:
         raise ValueError("nothing to draw: the wiring has no parts")
-    return Result(_cir(sh), _asc(sh, str(spec.get("board", ""))), _svg(sh, spec), notes, len(sh.parts), list(sh.parts))
+    asc = _asc(sh, str(spec.get("board", "")))
+    return Result(_cir(sh), asc, asc_svg(asc), notes, len(sh.parts), list(sh.parts))
 
 
 def _kind(state) -> tuple:
@@ -293,99 +284,109 @@ def adc(volts: float, vref: float = 5.0) -> int:
 # LTspice symbol pin offsets (rotation R0): (top / + / anode), (bottom / - / cathode)
 ASC_SYM = {"R": ("res", (16, 16), (16, 96)), "D": ("diode", (16, 0), (16, 64)),
            "V": ("voltage", (0, 16), (0, 96)), "C": ("cap", (16, 0), (16, 64))}
-COL, ROW, BUS = 176, 176, 48
+SPAN = {"R": 80, "V": 80, "D": 64, "C": 64}
+COL, ROW, BUS = 192, 176, 48
+BOARDS = {"mega": "Arduino Mega 2560", "uno": "Arduino Uno", "nano": "Arduino Nano",
+          "nano_33_iot": "Arduino Nano 33 IoT", "leonardo": "Arduino Leonardo"}
 
 
-def _group(p: Part) -> str:
-    if p.board or p.caption.startswith("On the Arduino board"):
-        return "Arduino"
-    grp, _, what = p.caption.partition(": ")
-    return grp if what else ""
+def _order(parts: list[Part]) -> list[Part]:
+    """Left to right like a hand-drawn schematic: the Arduino's output pins (sources) first, then
+    the parts they feed, then the Arduino's inputs (ADC loads)."""
+    src = [p for p in parts if p.kind == "V"]
+    ins = [p for p in parts if p.board and p.kind != "V"]
+    return src + [p for p in parts if p not in src and p not in ins] + ins
 
 
-def _chains(parts: list[Part], everything: list[Part]) -> list[list[Part]]:
-    """Columns of parts: a part goes under the one above when the net between them joins only
-    those two (e.g. LED resistor -> LED), so that wire is drawn straight down."""
+def _columns(parts: list[Part]) -> list[dict]:
+    """Columns of parts. A part goes straight under the one above when the net between them joins
+    only those two, or only them plus parts that go from that net to GND (e.g. the Arduino's A0
+    input on a sensor's divider): those hang off the joint as branches to the right."""
     count = {}
-    for p in everything:
+    for p in parts:
         for n in (p.a, p.b):
             count[n] = count.get(n, 0) + 1
-    left, out = list(parts), []
+    left, cols = list(parts), []
     while left:
-        col = [left.pop(0)]
-        while col[-1].b != "GND" and count[col[-1].b] == 2:
-            nxt = next((q for q in left if q.a == col[-1].b and _group(q) == _group(col[-1])), None)
-            if not nxt:
+        col = {"parts": [left.pop(0)], "branches": []}     # branches: (row, part)
+        while True:
+            n = col["parts"][-1].b
+            if n == "GND":
                 break
-            left.remove(nxt)
-            col.append(nxt)
-        out.append(col)
-    return out
+            tops = [q for q in left if q.a == n]
+            if not tops or len(tops) + 1 != count[n]:
+                break
+            nxt = next((q for q in tops if not q.board), tops[0])
+            rest = [q for q in tops if q is not nxt]
+            if any(q.b != "GND" for q in rest):
+                break
+            for q in [nxt] + rest:
+                left.remove(q)
+            col["parts"].append(nxt)
+            col["branches"] += [(len(col["parts"]) - 1, q) for q in rest]
+        cols.append(col)
+    return cols
 
 
 def _asc(sh: Sheet, board: str = "") -> str:
-    """LTspice schematic drawn as one connected circuit: the Arduino pins (sources, ADC inputs,
-    the board's own LED) inside a U1 box, each module in its own dashed box, every net a real wire
-    (a bus above the parts for the upper pins, one below for the lower pins), GND symbols."""
-    groups = []
-    for p in sh.parts:
-        g = _group(p)
-        if g not in groups:
-            groups.append(g)
-    groups.sort(key=lambda g: (g != "Arduino", g == ""))
-    cols, gcols = [], {}
-    for g in groups:
-        for ch in _chains([p for p in sh.parts if _group(p) == g], sh.parts):
-            gcols.setdefault(g, []).append(len(cols))
-            cols.append(ch)
-    up, down = {}, {}                          # net -> [x of the pins that join it]
-    x0 = 160
-    xs, x = [], x0
-    prev = None
-    for i, ch in enumerate(cols):
-        g = _group(ch[0])
-        if prev is not None and g != prev:
-            x += 96                            # gap between boxes
+    """LTspice schematic of the whole circuit as ONE drawing: parts left to right, every net a real
+    wire (buses above and below the parts, a divider drawn as one column with its joint tapped),
+    GND symbols, part notes and SPICE directives underneath so no text overlaps."""
+    cols = _columns(_order(sh.parts))
+    x, xs = 160, []
+    for c in cols:
         xs.append(x)
-        prev = g
-        x += COL
-    for i, ch in enumerate(cols):
-        if ch[0].a != "GND":
-            up.setdefault(ch[0].a, []).append(xs[i])
-        if ch[-1].b != "GND":
-            down.setdefault(ch[-1].b, []).append(xs[i])
-    span = {"R": 80, "V": 80, "D": 64, "C": 64}
-    unets = sorted(up, key=lambda n: min(up[n]))
-    dnets = sorted(down, key=lambda n: min(down[n]))
-    y0 = 160 + BUS * (len(unets) + 1)          # top pin of the first row of parts
-    ylow = y0 + max(ROW * (len(ch) - 1) + span[ch[-1].kind] for ch in cols)
-    yu = {n: y0 - 64 - BUS * k for k, n in enumerate(reversed(unets))}
-    yd = {n: ylow + 112 + BUS * k for k, n in enumerate(dnets)}
-    right = (xs[-1] if xs else x0) + COL
+        x += COL * (1 + len(c["branches"]))
+    up, down = {}, {}
+    for c, X in zip(cols, xs):
+        if c["parts"][0].a != "GND":
+            up.setdefault(c["parts"][0].a, []).append(X)
+        if c["parts"][-1].b != "GND":
+            down.setdefault(c["parts"][-1].b, []).append(X)
+    unets = sorted(up, key=lambda n: -max(up[n] + down.get(n, [])))   # long buses on top
+    dnets = sorted(down, key=lambda n: max(down[n] + up.get(n, [])))
+    y0 = 208 + BUS * len(unets)                     # top pin of the first row of parts
+    yu = {n: y0 - 64 - BUS * k for k, n in enumerate(unets)}
+    bottoms = [y0 + ROW * (len(c["parts"]) - 1) + SPAN[c["parts"][-1].kind] for c in cols]
+    ylow = max(bottoms + [y0 + ROW * r + SPAN[q.kind] for c in cols for r, q in c["branches"]])
+    yd = {n: ylow + 96 + BUS * k for k, n in enumerate(dnets)}
+    right = x - COL + 96
     links = [n for n in unets if n in down]
     xl = {n: right + 32 + BUS * k for k, n in enumerate(links)}
-    lines = ["Version 4", f"SHEET 1 {right + BUS * (len(links) + 2)} {ylow + 112 + BUS * len(dnets) + 400}"]
-    wires, flags = [], []
-    for i, ch in enumerate(cols):
-        X = xs[i]
+    lines = ["Version 4", f"SHEET 1 {right + BUS * (len(links) + 3)} {ylow + 96 + BUS * len(dnets) + 480}"]
+    wires, flags, syms = [], [], []
+
+    def put(p, X, y):
+        sym, (dx, dy), _ = ASC_SYM[p.kind]
+        syms.extend([f"SYMBOL {sym} {X - dx} {y - dy} R0", f"SYMATTR InstName {p.ref}", f"SYMATTR Value {p.value}"])
+
+    for c, X in zip(cols, xs):
         y = y0
-        for k, p in enumerate(ch):
-            sym, (dx, dy), _ = ASC_SYM[p.kind]
-            lines += [f"SYMBOL {sym} {X - dx} {y - dy} R0", f"SYMATTR InstName {p.ref}",
-                      f"SYMATTR Value {p.value}"]
+        for k, p in enumerate(c["parts"]):
+            put(p, X, y)
             if k == 0 and p.a == "GND":
                 wires.append((X, y, X, y - 32))
                 flags.append((X, y - 32, "0"))
-            if k + 1 < len(ch):
-                wires.append((X, y + span[p.kind], X, y + ROW))
-            y += ROW if k + 1 < len(ch) else span[p.kind]
-        if ch[0].a != "GND":
-            wires.append((X, y0, X, yu[ch[0].a]))
-        if ch[-1].b == "GND":
+            if k + 1 < len(c["parts"]):
+                wires.append((X, y + SPAN[p.kind], X, y + ROW))
+                y += ROW
+            else:
+                y += SPAN[p.kind]
+        for j, (r, q) in enumerate(c["branches"]):   # tap the joint, the branch hangs to its right
+            jy, bx = y0 + ROW * r, X + COL * (j + 1)
+            wires.append((X if j == 0 else X + COL * j, jy, bx, jy))
+            put(q, bx, jy)
+            wires.append((bx, jy + SPAN[q.kind], bx, jy + SPAN[q.kind] + 32))
+            flags.append((bx, jy + SPAN[q.kind] + 32, "0"))
+            if j == 0:
+                flags.append((X, jy, node(q.a)))
+        if c["parts"][0].a != "GND":
+            wires.append((X, y0, X, yu[c["parts"][0].a]))
+        if c["parts"][-1].b == "GND":
             wires.append((X, y, X, y + 32))
             flags.append((X, y + 32, "0"))
         else:
-            wires.append((X, y, X, yd[ch[-1].b]))
+            wires.append((X, y, X, yd[c["parts"][-1].b]))
     for nets, ys in ((up, yu), (down, yd)):
         for n, px in nets.items():
             pts = sorted(set(px + ([xl[n]] if n in xl else [])))
@@ -395,147 +396,106 @@ def _asc(sh: Sheet, board: str = "") -> str:
         wires.append((xl[n], yu[n], xl[n], yd[n]))
     lines += [f"WIRE {a} {b} {c} {d}" for a, b, c, d in wires]
     lines += [f"FLAG {a} {b} {n}" for a, b, n in flags]
-    # boxes: U1 = the Arduino, a dashed box per module
-    for g, idx in gcols.items():
-        if not g:
-            continue
-        bx1, bx2 = xs[idx[0]] - 64, xs[idx[-1]] + 112
-        lines.append(f"RECTANGLE Normal {bx1} {y0 - 40} {bx2} {ylow + 80} {1 if g == 'Arduino' else 2}")
-        name = (f"U1 {BOARDS.get(board.lower(), board) if board else 'Arduino'}" if g == "Arduino" else g)
-        lines.append(f"TEXT {bx1 + 8} {ylow + 64} Left 1 ;{name}")
-    lines.append(f"TEXT {x0 - 64} 48 Left 3 ;{sh.title} (Arduino MCP): press Run, then click a wire to plot it")
-    lines.append(f"TEXT {x0 - 64} 96 Left 1 ;Arduino pins: OUTPUT = 5 V source, INPUT = 100Meg (ADC input). "
-                 "GND = the triangle symbol.")
-    # one line per part below the drawing, so nothing overlaps
-    y = ylow + 112 + BUS * len(dnets) + 32
+    lines += syms
+    bname = BOARDS.get(board.lower(), board) if board else "Arduino"
+    lines.append(f"TEXT 96 48 Left 3 ;{sh.title}")
+    lines.append(f"TEXT 96 96 Left 1 ;{bname} pins: OUTPUT pin = 5 V source, INPUT pin (ADC) = 100Meg to GND. "
+                 "Press Run, then click a wire to see its voltage.")
+    y = ylow + 96 + BUS * len(dnets) + 48
     for p in sh.parts:
         if p.caption:
-            lines.append(f"TEXT {x0 - 64} {y} Left 1 ;{p.ref}: {p.caption}")
+            cap = ("Arduino " + p.caption.replace(" high", " HIGH = 5 V").replace(" input", " input (ADC)")
+                   if p.board and p.caption.startswith("pin ") else p.caption)
+            lines.append(f"TEXT 96 {y} Left 1 ;{p.ref}  {p.value}  {cap}")
             y += 32
-    y += 16
+    y += 24
     for d in [_tran(sh), *([".param Rsoil=10k", sh.steps] if sh.steps else []),
               *([LED_MODEL] if any(p.kind == "D" for p in sh.parts) else [])]:
-        lines.append(f"TEXT {x0 - 64} {y} Left 2 !{d}")
+        lines.append(f"TEXT 96 {y} Left 2 !{d}")
         y += 40
     return "\n".join(lines) + "\n"
 
 
-# ------------------------------------------------------------------ SVG (EE style)
+# ------------------------------------------------------------------ SVG: the .asc drawn the LTspice way
 
-BOARDS = {"mega": "Arduino Mega 2560", "uno": "Arduino Uno", "nano": "Arduino Nano",
-          "nano_33_iot": "Arduino Nano 33 IoT", "leonardo": "Arduino Leonardo"}
-WIRE, SYM, TXT, PWR, GNDC, NETC = "#1f8a1f", "#7a0000", "#5a5a5a", "#f08a9a", "#a78bfa", "#6fd3d0"
+LT_BG, LT_SYM, LT_WIRE, LT_TXT = "#c0c0c0", "#00007f", "#0000c8", "#0000ff"
 
 
-def _label(x, y, net, up: bool) -> str:
-    """Power arrow / ground symbol / net label at the end of a short wire from (x, y)."""
-    s = []
-    if net == "GND":
-        y2 = y + 30
-        s.append(f'<line x1="{x}" y1="{y}" x2="{x}" y2="{y2}" stroke="{WIRE}" stroke-width="2"/>')
-        s.append(f'<path d="M{x - 18} {y2}H{x + 18}" stroke="{SYM}" stroke-width="3"/>')
-        s.append(f'<rect x="{x - 30}" y="{y2 - 6}" width="60" height="38" fill="none" stroke="{GNDC}" stroke-width="2.5"/>')
-        s.append(f'<text x="{x}" y="{y2 + 25}" text-anchor="middle" class="t">GND</text>')
-        return "".join(s)
-    pw = net.upper().replace("3V3", "3.3V") if net.upper() in ("5V", "3V3", "VIN") else None
-    y2 = y - 30 if up else y + 30
-    s.append(f'<line x1="{x}" y1="{y}" x2="{x}" y2="{y2}" stroke="{WIRE}" stroke-width="2"/>')
-    if pw:
-        s.append(f'<path d="M{x} {y2}V{y2 - 22}M{x - 7} {y2 - 12}L{x} {y2 - 22}L{x + 7} {y2 - 12}" '
-                 f'stroke="{SYM}" stroke-width="2.5" fill="none"/>')
-        s.append(f'<rect x="{x - 32}" y="{y2 - 62}" width="64" height="66" fill="none" stroke="{PWR}" stroke-width="2.5"/>')
-        s.append(f'<text x="{x}" y="{y2 - 34}" text-anchor="middle" class="t">{escape(pw)}</text>')
-    else:
-        ty = y2 - 6 if up else y2 + 18
-        name = ("D" + net) if re.fullmatch(r"\d+", net) else net
-        s.append(f'<text x="{x + 6}" y="{ty}" class="n">{escape(name)}</text>')
-    return "".join(s)
-
-
-def _sym(p: Part, x: int, y: int) -> str:
-    """Upright symbol between (x, y) and (x, y + 100)."""
-    s = [f'<g stroke="{SYM}" stroke-width="2.5" fill="none">']
-    if p.kind == "R":
-        zz = " ".join(f"L{x + (10 if k % 2 else -10)} {y + 25 + k * 6}" for k in range(1, 9))
-        s.append(f'<path d="M{x} {y}V{y + 25}{zz}L{x} {y + 75}V{y + 100}"/>')
-    elif p.kind == "D":
-        s.append(f'<path d="M{x} {y}V{y + 35}M{x - 14} {y + 35}H{x + 14}L{x} {y + 62}Z M{x - 14} {y + 62}H{x + 14}'
-                 f'M{x} {y + 62}V{y + 100}M{x + 18} {y + 42}l12 -8m-5 0h5v5M{x + 18} {y + 54}l12 -8m-5 0h5v5"/>')
-    elif p.kind == "C":
-        s.append(f'<path d="M{x} {y}V{y + 44}M{x - 18} {y + 44}H{x + 18}M{x - 18} {y + 56}H{x + 18}M{x} {y + 56}V{y + 100}"/>')
-    else:  # V source
-        s.append(f'<path d="M{x} {y}V{y + 30}M{x} {y + 70}V{y + 100}"/><circle cx="{x}" cy="{y + 50}" r="20"/>')
-        s.append(f'<path d="M{x - 5} {y + 41}h10M{x} {y + 36}v10M{x - 5} {y + 60}h10" stroke-width="2"/>')
-    s.append("</g>")
-    val = p.value.replace("{Rsoil}", "R soil").replace("LED_RED", "LED")
-    tx = x + (36 if p.kind == "D" else 22)
-    s.append(f'<text x="{tx}" y="{y + 45}" class="r">{escape(p.ref)}</text>')
-    s.append(f'<text x="{tx}" y="{y + 68}" class="r">{escape(val)}</text>')
-    return "".join(s)
-
-
-def _svg(sh: Sheet, spec: dict) -> str:
-    board_pins = sorted({n for p in sh.parts if p.board for n in (p.a,) if n != "GND"}
-                        | {n for p in sh.parts for n in (p.a, p.b) if BOARD_PIN.match(n) and n != "GND"},
-                        key=lambda n: (not n[0].isdigit(), n.rjust(4)))
-    others = [p for p in sh.parts if not p.board]
-    roles = {}
-    for p in sh.parts:
-        if p.board:
-            roles[p.a] = "in" if p.value == "100Meg" else ("pwr" if p.a.upper() in POWER else "out")
-    bw, ph = 190, 34
-    bh = max(120, 60 + ph * len(board_pins))
-    cols = max(1, min(4, len(others)))
-    cell_w, cell_h = 230, 280
-    rows = math.ceil(len(others) / cols) if others else 0
-    W = 60 + bw + 150 + cols * cell_w + 40
-    H = max(bh + 200, 170 + rows * cell_h)
-    s = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
-         f'style="background:#fff;font-family:Consolas,ui-monospace,monospace">',
-         f'<style>.t{{font-size:20px;fill:{TXT}}}.r{{font-size:18px;fill:{TXT}}}.n{{font-size:17px;fill:{TXT}}}'
-         f'.p{{font-size:15px;fill:{TXT}}}</style>',
-         f'<text x="30" y="40" style="font-size:24px;fill:{TXT}">{escape(sh.title)}</text>']
-    # the Arduino as a chip box: pins on its right side, each with a wire and its net name
-    bx, by = 60, 90
-    board = spec.get("board", "Arduino")
-    s.append(f'<rect x="{bx}" y="{by}" width="{bw}" height="{bh}" fill="none" stroke="{SYM}" stroke-width="3"/>')
-    bname = BOARDS.get(str(board).lower(), str(board) if "arduino" in str(board).lower() else f"Arduino {board}")
-    s.append(f'<text x="{bx}" y="{by - 12}" class="r">U1  {escape(bname)}</text>')
-    for k, n in enumerate(board_pins):
-        y = by + 40 + k * ph
-        pin = ("D" + n) if n.isdigit() else n
-        s.append(f'<text x="{bx + bw - 10}" y="{y + 6}" text-anchor="end" class="p">{escape(pin)}'
-                 f'{" (out)" if roles.get(n) == "out" else " (in)" if roles.get(n) == "in" else ""}</text>')
-        s.append(f'<line x1="{bx + bw}" y1="{y}" x2="{bx + bw + 60}" y2="{y}" stroke="{WIRE}" stroke-width="2"/>')
-        s.append(f'<circle cx="{bx + bw + 60}" cy="{y}" r="4" fill="{WIRE}"/>')
-        s.append(f'<text x="{bx + bw + 68}" y="{y + 6}" class="n">{escape(pin)}</text>')
-    gy = by + bh
-    s.append(f'<line x1="{bx + 30}" y1="{gy}" x2="{bx + 30}" y2="{gy + 40}" stroke="{WIRE}" stroke-width="2"/>')
-    s.append(_label(bx + 30, gy + 40, "GND", False))
-    # the other parts, upright, labels on both ends
-    x0 = bx + bw + 230
-    groups = {}
-    for i, p in enumerate(others):
-        r, c = divmod(i, cols)
-        x, y = x0 + c * cell_w, 150 + r * cell_h
-        s.append(_label(x, y, p.a, True))
-        s.append(_sym(p, x, y))
-        s.append(_label(x, y + 100, p.b, False))
-        grp, _, what = p.caption.partition(": ")
-        if what:   # parts of one module (e.g. the sensor board) get a dashed box with its name
-            groups.setdefault((grp, r), []).append(x)
-        if what or p.caption:
-            s.append(f'<text x="{x}" y="{y + 190}" text-anchor="middle" class="p">{escape((what or p.caption)[:26])}</text>')
-    for (grp, r), xs in groups.items():
-        y = 150 + r * cell_h
-        x1, x2 = min(xs) - cell_w / 2 + 12, max(xs) + cell_w / 2 - 12
-        s.append(f'<rect x="{x1}" y="{y - 62}" width="{x2 - x1}" height="270" fill="none" stroke="{TXT}" '
-                 f'stroke-dasharray="7 5" stroke-width="1.5"/>')
-        s.append(f'<text x="{x1 + 8}" y="{y + 228}" class="p">{escape(grp)}</text>')
-    s.append(f'<text x="30" y="{H - 14}" class="p">Same net name = same wire. '
-             f'Simulate: open the .asc in LTspice and press Run.</text>')
-    s.append("</svg>")
-    return "".join(s)
+def asc_svg(asc: str) -> str:
+    """Draw an .asc file as LTspice shows it (grey sheet, navy symbols, blue wires and comments,
+    black net labels and directives, ground triangles, junction dots): same geometry as the file."""
+    wires, flags, syms, texts = [], [], [], []
+    cur = None
+    for l in asc.splitlines():
+        f = l.split(" ")
+        if f[0] == "WIRE":
+            wires.append(tuple(map(int, f[1:5])))
+        elif f[0] == "FLAG":
+            flags.append((int(f[1]), int(f[2]), f[3]))
+        elif f[0] == "SYMBOL":
+            cur = {"sym": f[1], "x": int(f[2]), "y": int(f[3]), "name": "", "value": ""}
+            syms.append(cur)
+        elif f[0] == "SYMATTR" and cur is not None:
+            cur["name" if f[1] == "InstName" else "value" if f[1] == "Value" else f[1]] = " ".join(f[2:])
+        elif f[0] == "TEXT":
+            texts.append((int(f[1]), int(f[2]), int(f[4]), " ".join(f[5:])))
+    xs = [v for w in wires for v in (w[0], w[2])] + [s["x"] + 40 for s in syms] + [t[0] for t in texts] + [96]
+    ys = [v for w in wires for v in (w[1], w[3])] + [t[1] for t in texts] + [32]
+    W = max(xs + [t[0] + 9 * len(t[3]) for t in texts]) + 60
+    H = max(ys) + 50
+    o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
+         f'style="background:{LT_BG};font-family:Arial,Helvetica,sans-serif">',
+         f'<rect width="{W}" height="{H}" fill="{LT_BG}"/>']
+    for a, b, c, d in wires:
+        o.append(f'<line x1="{a}" y1="{b}" x2="{c}" y2="{d}" stroke="{LT_WIRE}" stroke-width="2.5"/>')
+    ends = {}
+    for a, b, c, d in wires:
+        for p in ((a, b), (c, d)):
+            ends[p] = ends.get(p, 0) + 1
+    for s in syms:      # a part's pin counts as a wire end too
+        kind = next((k for k, v in ASC_SYM.items() if v[0] == s["sym"]), None)
+        if kind:
+            for dx, dy in ASC_SYM[kind][1:]:
+                p = (s["x"] + dx, s["y"] + dy)
+                if p in ends:
+                    ends[p] += 1
+    for (a, b), n in ends.items():   # LTspice puts a dot where three or more wires meet
+        on_mid = sum(1 for w in wires if (w[0] == w[2] == a and min(w[1], w[3]) < b < max(w[1], w[3]))
+                     or (w[1] == w[3] == b and min(w[0], w[2]) < a < max(w[0], w[2])))
+        if n + 2 * on_mid >= 3:
+            o.append(f'<rect x="{a - 5}" y="{b - 5}" width="10" height="10" fill="{LT_WIRE}"/>')
+    g = f'stroke="{LT_SYM}" stroke-width="2.5" fill="none"'
+    for s in syms:
+        x, y = s["x"], s["y"]
+        if s["sym"] == "res":
+            o.append(f'<path {g} d="M{x + 16} {y + 16}V{y + 32}L{x} {y + 40}L{x + 32} {y + 56}L{x} {y + 72}'
+                     f'L{x + 32} {y + 88}L{x + 16} {y + 96}"/>')
+            tx, ty = x + 40, y + 44
+        elif s["sym"] == "voltage":
+            o.append(f'<path {g} d="M{x} {y + 16}V{y + 24}M{x} {y + 88}V{y + 96}"/><circle {g} cx="{x}" cy="{y + 56}" r="32"/>'
+                     f'<path {g} d="M{x - 8} {y + 44}h16M{x} {y + 36}v16M{x - 8} {y + 70}h16"/>')
+            tx, ty = x + 40, y + 44
+        elif s["sym"] == "diode":
+            o.append(f'<path {g} d="M{x + 16} {y}V{y + 16}M{x} {y + 16}H{x + 32}L{x + 16} {y + 48}Z'
+                     f'M{x} {y + 48}H{x + 32}M{x + 16} {y + 48}V{y + 64}"/>')
+            tx, ty = x + 40, y + 28
+        else:   # cap
+            o.append(f'<path {g} d="M{x + 16} {y}V{y + 24}M{x} {y + 24}H{x + 32}M{x} {y + 36}H{x + 32}M{x + 16} {y + 36}V{y + 64}"/>')
+            tx, ty = x + 40, y + 28
+        o.append(f'<text x="{tx}" y="{ty}" font-size="17" font-weight="bold" fill="#000">{escape(s["name"])}</text>')
+        o.append(f'<text x="{tx}" y="{ty + 24}" font-size="17" font-weight="bold" fill="#000">{escape(s["value"])}</text>')
+    for x, y, n in flags:
+        if n == "0":
+            o.append(f'<path {g} d="M{x - 16} {y}H{x + 16}L{x} {y + 16}Z"/>')
+        else:
+            o.append(f'<text x="{x + 6}" y="{y - 8}" font-size="17" font-weight="bold" fill="#000">{escape(n)}</text>')
+    for x, y, size, t in texts:
+        fs = {1: 13, 2: 17, 3: 26}.get(size, 17)
+        directive = t.startswith("!")
+        o.append(f'<text x="{x}" y="{y + fs * 0.4:.0f}" font-size="{fs}" font-weight="bold" '
+                 f'fill="{"#000" if directive else LT_TXT}">{escape(t[1:])}</text>')
+    o.append("</svg>")
+    return "".join(o)
 
 
 # ------------------------------------------------------------------ results for people

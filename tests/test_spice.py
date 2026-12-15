@@ -21,7 +21,7 @@ def _src():
     return (ROOT / "examples" / "moisture_detector" / "moisture_detector.ino").read_text()
 
 
-def test_moisture_netlist_models_pins_probe_and_builtin_led():
+def test_moisture_netlist_models_pins_and_probe_without_the_boards_own_led():
     r = spice.from_wiring(SPEC, _src())
     lines = r.cir.splitlines()
     assert any(l.startswith("V") and " D7 0 5" in l for l in lines)        # pin 7 powers the sensor
@@ -29,7 +29,7 @@ def test_moisture_netlist_models_pins_probe_and_builtin_led():
     assert any(" D7 A0 10k" in l for l in lines)
     assert any(" A0 0 100Meg" in l for l in lines)                           # A0 is an input, not a source
     assert not any(l.startswith("V") and " A0 " in l for l in lines)
-    assert any(l.startswith("D1 D13_LED 0 LED_RED") for l in lines) and ".model LED_RED" in r.cir
+    assert "D13" not in r.cir and "LED" not in r.cir      # the board's own LED is not part of the circuit
     assert ".step param Rsoil list" in r.cir and r.cir.rstrip().endswith(".end")
     assert r.notes == []
 
@@ -90,11 +90,14 @@ def test_asc_is_one_connected_circuit_matching_the_netlist():
     for k1 in want:            # two pins share a wire in the drawing exactly when they share a net
         for k2 in want:
             assert (got[k1] == got[k2]) == (want[k1] == want[k2]), (k1, k2)
-    broken = _asc_nets(r.asc.replace(next(l for l in asc if l.startswith("WIRE 688 ")) + "\n", ""), labels=False)
-    assert broken[("R4", 0)] != broken[("R2", 0)]     # the checker does see a missing wire
-    assert "U1 Arduino Mega 2560" in r.asc and ";Soil moisture sensor" in r.asc
-    assert sum(l.startswith("RECTANGLE") for l in asc) == 2
-    assert "!.step param Rsoil" in r.asc and "!.model LED_RED" in r.asc
+    tap = next(l for l in asc if l.startswith("WIRE") and l.split()[2] == l.split()[4])   # a horizontal wire
+    broken = _asc_nets(r.asc.replace(tap + "\n", ""), labels=False)
+    assert any(broken[k1] != broken[k2] for k1 in want for k2 in want if want[k1] == want[k2])   # checker sees it
+    assert "Arduino Mega 2560 pins" in r.asc and "Soil moisture sensor: probe" in r.asc
+    assert "RECTANGLE" not in r.asc and "!.step param Rsoil" in r.asc
+    # the divider is one column: R1 straight above R2, the A0 input hangs off the joint
+    pos = {asc[i + 1].split()[2]: tuple(map(int, asc[i].split()[2:4])) for i, l in enumerate(asc) if l.startswith("SYMBOL")}
+    assert pos["R1"][0] == pos["R2"][0] and pos["R2"][1] > pos["R1"][1] and pos["R3"][0] > pos["R2"][0]
     # no two text lines on the same spot
     texts = [tuple(l.split()[1:3]) for l in asc if l.startswith("TEXT")]
     assert len(texts) == len(set(texts))
@@ -110,10 +113,18 @@ def test_asc_layout_works_for_the_face_fan():
             assert (got[k1] == got[k2]) == (want[k1] == want[k2]), (k1, k2)
 
 
-def test_svg_is_ee_style():
-    svg = spice.from_wiring(SPEC, _src()).svg
-    for want in ("U1  Arduino Mega 2560", "A0 (in)", "D7 (out)", "GND", "R soil", "Soil moisture sensor"):
+def test_svg_is_the_asc_drawn_like_ltspice():
+    r = spice.from_wiring(SPEC, _src())
+    svg = r.svg
+    assert "background:#c0c0c0" in svg and "#00007f" in svg and "#0000c8" in svg   # LTspice grey, navy, blue
+    for want in (">R1<", ">10k<", ">{Rsoil}<", ">100Meg<", ">A0<", ">D7<", ".step param Rsoil"):
         assert want in svg, want
+    # every wire of the .asc is drawn at the same place
+    for l in r.asc.splitlines():
+        if l.startswith("WIRE"):
+            a, b, c, d = l.split()[1:5]
+            assert f'x1="{a}" y1="{b}" x2="{c}" y2="{d}"' in svg
+    assert svg.count('width="10" height="10"') >= 1                                 # junction dot at A0
 
 
 @pytest.mark.skipif(not shutil.which("ngspice"), reason="ngspice not installed")

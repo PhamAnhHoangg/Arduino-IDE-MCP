@@ -2716,7 +2716,7 @@ def pin_check(sketch_path: str = "", code: str = "", wiring: str = "", fqbn: str
 def ltspice(sketch_path: str) -> str:
     """Professional schematic + circuit simulation files from the project's wiring.json: NAME.asc
     (LTspice schematic, press Run), NAME.cir (SPICE netlist: LTspice, ngspice, KiCad, Qucs-S) and
-    NAME_schematic.svg (EE-style drawing). Arduino OUTPUT pins = sources, INPUT pins = 100M loads;
+    NAME_schematic.svg (the .asc drawn the way LTspice shows it). Arduino OUTPUT pins = sources, INPUT pins = 100M loads;
     soil probes are stepped wet..dry. Then simulates it in LTspice/ngspice in the background (no
     window): volts, analogRead value and the sketch's map() result per step, pin currents.
     Also shown in the dashboard's Pro schematic tab."""
