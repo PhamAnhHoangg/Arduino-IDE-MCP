@@ -2,6 +2,7 @@
 missing-part check (which parts a project needs vs which ones answer)."""
 import importlib.util
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -37,6 +38,16 @@ def expected_parts(spec: dict) -> dict:
     return out
 
 
+def sketch_parts(folder) -> dict:
+    """bridge.sensor("x") / bridge.actuator("x", fn) calls in the folder's sketches."""
+    out = {}
+    for ino in sorted(Path(folder).glob("*.ino")):
+        src = ino.read_text(encoding="utf-8", errors="replace")
+        for kind, pid in re.findall(r'\bbridge\.(sensor|actuator)\(\s*"([^"]+)"', src):
+            out.setdefault(pid, kind)
+    return out
+
+
 def load_spec(wiring: str | dict | list) -> dict:
     if isinstance(wiring, dict):
         return wiring
@@ -63,6 +74,8 @@ def setup(folder: Path, spec: dict, port: str = "") -> str:
     shutil.copy2(ROS_DIR / "arduino_bridge_node.py", ros / "arduino_bridge_node.py")
     shutil.copy2(ROS_DIR / "serial_pipe.py", ros / "serial_pipe.py")
     parts = expected_parts(spec)
+    for pid, kind in sketch_parts(folder).items():     # names the sketch itself declares, e.g. soil_raw
+        parts.setdefault(pid, {"kind": kind, "label": pid, "type": "sketch"})
     (ros / "parts.json").write_text(json.dumps(
         [{"id": k, **v} for k, v in parts.items()], indent=1), encoding="utf-8")
     sensors = [k for k, v in parts.items() if v["kind"] == "sensor"]
@@ -203,6 +216,10 @@ def topics(seconds: float = 4) -> str:
         c, v = ros2(["topic", "echo", "--once", t, "std_msgs/msg/Float32"], seconds + 6)
         val = next((l.split(":", 1)[1].strip() for l in v.splitlines() if l.strip().startswith("data:")), "no value")
         lines.append(f"  {t} = {val}")
+    if "/arduino/health" in out.split():
+        c, v = ros2(["topic", "echo", "--once", "--full-length", "/arduino/health", "std_msgs/msg/String"], seconds + 6)
+        val = next((l.split(":", 1)[1].strip() for l in v.splitlines() if l.strip().startswith("data:")), "no value")
+        lines.append(f"  /arduino/health = {val[:600]}")
     return "\n".join(lines)
 
 

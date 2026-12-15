@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.22.1
+- ROS 2: `ros2` setup also adds the topics the sketch itself declares (bridge.sensor/actuator), so the moisture detector gets /arduino/soil_raw and /arduino/soil_dry; the pretend board sends a raw 0-1023 value and a 0/1 dry flag for them. /arduino/health keeps publishing even if /diagnostics fails (it failed without a port in sim mode). `ros2` topics also shows /arduino/health.
+
 ## 0.22.0
 - **ROS 2 for the moisture detector.** The example sketch now uses RosBridge: it publishes /arduino/soil (moisture %), /arduino/soil_raw and /arduino/soil_dry, and the LED listens on /arduino/led/cmd (-1 auto, 0 off, 1 on). Header index updated.
 - `ros2` tool: new actions **start** (runs the bridge in the background, no window), **topics** (live values of every /arduino topic) and **stop**. `sim=True` runs it with a pretend board, so ROS 2 can be tried without the Arduino plugged in.

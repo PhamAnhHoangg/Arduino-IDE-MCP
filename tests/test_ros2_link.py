@@ -97,3 +97,21 @@ def test_setup_copies_the_windows_pipe(tmp_path):
 def test_wsl_path():
     import ros2_tools as rt
     assert rt.wsl_path(r"E:\AI tutor\moisture\ros2") == "/mnt/e/AI tutor/moisture/ros2"
+
+
+def test_setup_adds_the_topics_the_sketch_declares(tmp_path):
+    import ros2_tools as rt
+    import shutil
+    shutil.copy(ROOT / "examples" / "moisture_detector" / "moisture_detector.ino", tmp_path / "moisture_detector.ino")
+    rt.setup(tmp_path, {"parts": [{"id": "soil", "type": "sensor"}]})
+    parts = {p["id"]: p["kind"] for p in json.loads((tmp_path / "ros2" / "parts.json").read_text())}
+    assert parts == {"soil": "sensor", "soil_raw": "sensor", "soil_dry": "sensor", "led": "actuator"}
+    out = subprocess.run([sys.executable, str(NODE), "--sim", "--echo", "1.5", "--parts", str(tmp_path / "ros2" / "parts.json")],
+                         capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL).stdout
+    for t in ("soil", "soil_raw", "soil_dry"):
+        assert f"publish /arduino/{t} " in out
+
+
+def test_diagnostics_never_stop_health():
+    src = NODE.read_text()
+    assert "never let /diagnostics stop /arduino/health" in src and "hardware_id=str(" in src

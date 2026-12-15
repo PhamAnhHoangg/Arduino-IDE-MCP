@@ -193,9 +193,12 @@ class SimBoard:
             decl = ",".join(f"{p}:{'a' if v.get('kind') == 'actuator' else 's'}"
                             for p, v in self.parts.items() if v.get("kind") != "passive")
             self.out += f"@PARTS {decl}\n".encode()
+            pct = 50 + 45 * math.sin(k / 10)
             for p, v in self.parts.items():
-                if v.get("kind") == "sensor":
-                    self.out += f"@D {p} {50 + 45 * math.sin(k / 10):.1f}\n".encode()
+                if v.get("kind") == "sensor":       # a %, a raw 0-1023 reading, or a 0/1 flag, by name
+                    val = (1023 * (1 - pct / 100) if p.endswith("raw") else
+                           float(pct < 30) if p.endswith(("dry", "alarm", "flag")) else pct)
+                    self.out += f"@D {p} {val:.1f}\n".encode()
         else:
             time.sleep(0.05)
         b, self.out = self.out[:n], self.out[n:]
@@ -295,13 +298,19 @@ def run_ros(args, core: BridgeCore) -> int:
         def tick(self):
             h = core.health()
             self.health_pub.publish(String(data=json.dumps(h)))
+            try:
+                self.diagnostics(h)
+            except Exception as e:      # never let /diagnostics stop /arduino/health
+                self.get_logger().warning(f"diagnostics: {e}", throttle_duration_sec=60)
+
+        def diagnostics(self, h):
             arr = DiagnosticArray()
             arr.header.stamp = self.get_clock().now().to_msg()
             lvl = {"OK": DiagnosticStatus.OK, "BY_EYE": DiagnosticStatus.OK, "SILENT": DiagnosticStatus.WARN}
             for pid, row in h.items():
                 arr.status.append(DiagnosticStatus(
                     level=lvl.get(row["state"], DiagnosticStatus.ERROR), name=f"arduino/{pid}",
-                    message=f"{row['state']} {row['why']}".strip(), hardware_id=args.port,
+                    message=f"{row['state']} {row['why']}".strip(), hardware_id=str(args.port or ("sim" if args.sim else args.cmd or "")),
                     values=[KeyValue(key="kind", value=row["kind"])]))
             self.diag_pub.publish(arr)
 
