@@ -345,3 +345,21 @@ def test_ask_claude_signs_in_without_a_terminal(tmp_path):
 def test_dashboard_has_no_upload_button():
     js = (Path(__file__).resolve().parents[1] / "ide-extension" / "extension.js").read_text()
     assert 'data-a="upload"' not in js and "test_on_board" not in js
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_own_picture_goes_behind_dashboard_and_chat(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    sk = tmp_path / "Documents" / "arduino-mcp-sketches"
+    sk.mkdir(parents=True)
+    js = ("const M=require('module'),l=M._load;M._load=function(r,...a){return r==='vscode'?{}:l.call(this,r,...a)};"
+          f"const e=require({json.dumps(str(root / 'ide-extension' / 'extension.js'))});"
+          "console.log(JSON.stringify({bar:e._withBar('<html><body>x</body></html>'),css:e._backgroundCss()}))")
+    env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+    run = lambda: json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, env=env,
+                                            timeout=30, stdin=subprocess.DEVNULL).stdout)
+    assert run()["css"] == ""                       # no picture: the built-in look
+    (sk / "background.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    r = run()
+    assert "data:image/png;base64," in r["css"] and "rgba(7,19,26" in r["css"]   # tinted, readable
+    assert r["css"] in r["bar"]

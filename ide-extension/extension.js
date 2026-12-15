@@ -105,11 +105,30 @@ if(m.tab){vs.setState({tab:m.tab});const t=tabs().find(b=>b.textContent===m.tab)
 bar.querySelectorAll("button").forEach(b=>b.disabled=false);document.getElementById("mcpmsg").textContent=m.title||"";
 const o=document.getElementById("mcpout");o.style.display=m.text?"block":"none";o.textContent=m.text||"";});})();</script>`;
 
+// Your own picture behind the dashboard and the chat: background.jpg / .png / .webp / .gif in the
+// projects folder (Documents/arduino-mcp-sketches), or config.json "background". A dark tint on top
+// keeps the text readable. No picture = the built-in teal dot grid.
+const BG_TYPES = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif" };
+function backgroundFile() {
+  const cands = [config.background].concat(Object.keys(BG_TYPES).map((e) => path.join(SKETCHES, "background" + e)));
+  return cands.find((f) => f && BG_TYPES[path.extname(f).toLowerCase()] && fs.existsSync(f)) || null;
+}
+function backgroundCss() {
+  const f = backgroundFile();
+  if (!f) return "";
+  try {
+    if (fs.statSync(f).size > 15 * 1024 * 1024) return "";
+    const uri = `data:${BG_TYPES[path.extname(f).toLowerCase()]};base64,` + fs.readFileSync(f).toString("base64");
+    return `<style>html body{background:linear-gradient(rgba(7,19,26,.66),rgba(7,19,26,.82)),url("${uri}") center/cover fixed no-repeat !important}</style>`;
+  } catch (e) { return ""; }
+}
+
 function withBar(html) {
+  const top = BAR + backgroundCss();
   const i = html.search(/<body[^>]*>/i);
-  if (i < 0) return BAR + html;
+  if (i < 0) return top + html;
   const j = html.indexOf(">", i) + 1;
-  return html.slice(0, j) + BAR + html.slice(j);
+  return html.slice(0, j) + top + html.slice(j);
 }
 
 function load(folder) {
@@ -411,7 +430,7 @@ function chat(folder) {
     chatPanel = vscode.window.createWebviewPanel("arduinoMcpClaude", "Ask Claude",
       { viewColumn: vscode.ViewColumn.Beside, preserveFocus: false },
       { enableScripts: true, retainContextWhenHidden: true });
-    chatPanel.webview.html = chatHtml();
+    chatPanel.webview.html = chatHtml().replace("</head>", backgroundCss() + "</head>");
     const cl = findClaude();     // not signed in yet: show the Sign in button right away
     if (cl) signedIn(cl).then((ok) => { if (ok === false) chatPost({ login: true }); });
     chatPanel.onDidDispose(() => { chatPanel = null; if (chatProc) chatProc.kill(); chatProc = null; });
@@ -514,4 +533,4 @@ function activate(context) {
 
 function deactivate() { if (watcher) watcher.close(); }
 
-module.exports = { activate, deactivate, _chat: chat, _withBar: withBar, _chatHtml: chatHtml };
+module.exports = { activate, deactivate, _chat: chat, _withBar: withBar, _chatHtml: chatHtml, _backgroundCss: backgroundCss };
