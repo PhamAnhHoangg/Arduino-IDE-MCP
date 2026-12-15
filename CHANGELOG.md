@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.23.3
+- Gazebo camera aims at the middle of the whole build (board, module and LED all in the picture).
+
 ## 0.23.2
 - RViz2 view easier to read: labels and values about twice as big, values stacked so they don't overlap, the status list above the build (one line per value), camera closer. The "arduino" frame is published, so RViz shows no "Global Status: Warn". The RViz2 window comes to the front when it opens (WSLg), so the skill says so first.
 
