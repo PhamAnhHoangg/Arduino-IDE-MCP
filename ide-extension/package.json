@@ -1,8 +1,8 @@
 {
   "name": "arduino-mcp-dashboard",
   "displayName": "Arduino MCP project dashboard",
-  "description": "Arduino MCP inside Arduino IDE 2: project dashboard beside the code (with Check wiring, Compile, Upload, Live plot buttons), a live wiring check on every save, and a Projects list (bottom bar) with all your projects, and Ask Claude: a chat beside the code that explains and fixes the sketch.",
-  "version": "0.4.1",
+  "description": "Arduino MCP inside Arduino IDE 2: project dashboard beside the code (with Check wiring, Compile, Live plot, Simulate buttons), a live wiring check on every save, and a Projects list (bottom bar) with all your projects, and Ask Claude: a chat beside the code that explains and fixes the sketch.",
+  "version": "0.5.0",
   "publisher": "phamanhhoangg",
   "license": "MIT",
   "engines": {

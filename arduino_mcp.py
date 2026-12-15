@@ -3128,7 +3128,7 @@ PAGE_UI = "ui://arduino/page"
 _UI_PAGES: set[str] = set()   # pages this server wrote: the only files show_page will serve
 _PAGE_HTML = r"""<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">
 <style>html,body{margin:0;padding:0;height:100%}#bar{display:none;gap:6px;justify-content:flex-end;padding:6px 8px;
-background:#0f1730}#bar button{font:600 13px system-ui,sans-serif;color:#0f1730;background:#ffd23f;border:0;
+background:#07131a}#bar button{font:600 13px system-ui,sans-serif;color:#04201d;background:#34d1bf;border:0;
 border-radius:8px;padding:6px 12px;cursor:pointer}#f{width:100%;height:760px;border:0;display:block}
 body.full #f{height:calc(100vh - 42px)}#m{font:14px system-ui,sans-serif;padding:12px;color:#888}</style></head><body>
 <div id="bar"><button id="pip" hidden>Picture in picture</button><button id="full" hidden>Pop out full screen</button></div>
@@ -3352,21 +3352,21 @@ def _dashboard(folder: Path) -> Path:
                 body = f'<iframe sandbox="allow-scripts" srcdoc="{e(frames[t], quote=True)}"></iframe>'
             panes.append(f'<section data-p="{k}"{"" if k == first else " hidden"}>{body}</section>')
         page = f"""<!doctype html><html><head><meta charset="utf-8"><title>{e(name)} dashboard</title><style>
-:root{{--bg:#0f1730;--card:#1b2547;--fg:#e8ecff;--mut:#9fb0e0;--acc:#ffd23f}}
-*{{box-sizing:border-box}}body{{margin:0;font:14px system-ui,Segoe UI,sans-serif;background:var(--bg);color:var(--fg)}}
-header{{padding:14px 18px 0}}h1{{margin:0;font-size:20px}}.sub{{color:var(--mut);margin:2px 0 10px}}
-nav{{display:flex;gap:6px;padding:0 18px;border-bottom:1px solid #2c3966}}
+:root{{--bg:#0a1820;--card:rgba(18,44,54,.78);--fg:#e6f4f1;--mut:#8fbcb8;--acc:#34d1bf;--line:rgba(110,210,195,.22)}}
+*{{box-sizing:border-box}}body{{margin:0;font:14px system-ui,Segoe UI,sans-serif;background:radial-gradient(circle at 1px 1px,rgba(120,220,205,.13) 1.2px,transparent 1.6px) 0 0/22px 22px,radial-gradient(900px 520px at 88% -8%,rgba(28,120,128,.45),transparent 62%),radial-gradient(700px 480px at -10% 110%,rgba(90,60,180,.28),transparent 60%),linear-gradient(160deg,#07131a,#0c1d27 55%,#09151e);background-attachment:fixed;color:var(--fg);min-height:100vh}}
+header{{padding:16px 18px 2px}}h1{{margin:0;font-size:22px;letter-spacing:.3px;background:linear-gradient(90deg,#e6f4f1,#7ee8da);-webkit-background-clip:text;background-clip:text;color:transparent}}.sub{{color:var(--mut);margin:2px 0 10px}}
+nav{{display:flex;gap:6px;padding:0 18px;border-bottom:1px solid var(--line)}}
 nav button{{background:none;border:0;color:var(--mut);font:inherit;font-weight:600;padding:9px 12px;cursor:pointer;border-bottom:3px solid transparent}}
-nav button.on{{color:var(--fg);border-color:var(--acc)}}section{{padding:14px 18px}}
+nav button.on{{color:var(--fg);border-color:var(--acc);text-shadow:0 0 12px rgba(52,209,191,.55)}}section{{padding:14px 18px}}
 .cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}}
-.card{{background:var(--card);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:4px}}
+.card{{background:var(--card);border:1px solid var(--line);backdrop-filter:blur(6px);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:4px}}
 .card b{{color:var(--mut);font-size:12px;text-transform:uppercase}}.card span{{font-size:16px;font-weight:600}}
 .card .sm{{font-size:12px;word-break:break-all}}.good{{border-left:4px solid #3ecf8e}}.bad{{border-left:4px solid #ff6b6b}}
-h3{{margin:16px 0 6px;font-size:14px;color:var(--mut)}}pre{{background:var(--card);border-radius:10px;padding:10px 12px;white-space:pre-wrap;margin:0}}
+h3{{margin:16px 0 6px;font-size:14px;color:var(--mut)}}pre{{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;white-space:pre-wrap;margin:0}}
 iframe{{width:100%;height:max(640px,calc(100vh - 130px));border:0;border-radius:10px;background:#fff}}
 .svgbox{{background:#fff;border-radius:10px;padding:8px;overflow:auto}}.svgbox svg{{max-width:100%;height:auto}}
-.dls{{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}}.dl{{background:var(--card);color:var(--fg);padding:7px 12px;border-radius:8px;text-decoration:none;border:1px solid #3a4a85}}
-.dl:hover{{background:#2a3b75}}.sim{{border-collapse:collapse;margin-top:10px}}.sim td,.sim th{{border:1px solid #2c3966;padding:5px 10px;text-align:right}}
+.dls{{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}}.dl{{background:var(--card);color:var(--fg);padding:7px 12px;border-radius:8px;text-decoration:none;border:1px solid var(--line)}}
+.dl:hover{{background:rgba(52,209,191,.18)}}.sim{{border-collapse:collapse;margin-top:10px}}.sim td,.sim th{{border:1px solid var(--line);padding:5px 10px;text-align:right}}
 .sim th{{color:var(--mut);font-weight:600}}.mut{{color:var(--mut)}}.badtxt{{color:#ff8a8a}}ul{{margin:0;padding-left:20px;color:var(--mut)}}
 .code{{border-collapse:collapse;font:12px ui-monospace,Consolas,monospace;width:100%}}
 .code td{{padding:0 8px;white-space:pre;vertical-align:top}}.code td:first-child{{color:var(--mut);text-align:right;user-select:none;width:1%}}

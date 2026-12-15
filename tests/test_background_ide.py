@@ -1,7 +1,11 @@
 """Arduino IDE actions run in the background: never the user's keyboard, mouse or focus."""
+import json
 import os
+import shutil
 import subprocess
 import types
+
+import pytest
 from pathlib import Path
 
 
@@ -313,3 +317,27 @@ def test_ide_addon_package_has_projects_and_config(tmp_path, monkeypatch):
     # Ask Claude: Claude Code CLI headless, edits only, in the sketch folder
     assert "arduinoMcp.askClaude" in str(pkg["contributes"]["commands"]) and "claude" in cfg
     assert '"--permission-mode", "acceptEdits"' in js and '"Read,Edit,Write,Glob,Grep"' in js and "cwd: folder" in js
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_ask_claude_signs_in_without_a_terminal(tmp_path):
+    """The chat panel shows Sign in when Claude isn't signed in, runs the login hidden, takes a
+    pasted code, and a second Send right after the 'not signed in' error isn't refused as busy."""
+    root = Path(__file__).resolve().parents[1]
+    (tmp_path / "demo").mkdir()
+    (tmp_path / "demo" / "demo.ino").write_text("void setup(){}\nvoid loop(){}\n")
+    fake = root / "tests" / "js" / "fake_claude.js"
+    fake.chmod(0o755)
+    env = {**os.environ, "FAKE_CLAUDE_DIR": str(tmp_path), "CLAUDE_CLI": str(fake)}
+    out = subprocess.run(["node", str(root / "tests" / "js" / "chat_harness.js"), str(tmp_path / "demo")],
+                         capture_output=True, text=True, env=env, timeout=60, stdin=subprocess.DEVNULL).stdout
+    r = json.loads(out.strip().splitlines()[-1])
+    assert r["bannerOnOpen"] and "Sign in" in r["notSignedNote"] and "PowerShell" not in r["notSignedNote"]
+    assert r["stillAnswering"] is False
+    assert r["opened"] == ["https://claude.ai/oauth/authorize?x=1"]      # other sites are not opened
+    assert r["signedIn"] and r["answer"] == "Hello from Claude"
+
+
+def test_dashboard_has_no_upload_button():
+    js = (Path(__file__).resolve().parents[1] / "ide-extension" / "extension.js").read_text()
+    assert 'data-a="upload"' not in js and "test_on_board" not in js

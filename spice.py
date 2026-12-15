@@ -2,8 +2,8 @@
 
 Gives three things for the same circuit:
 - NAME.cir  SPICE netlist (LTspice, ngspice, Qucs-S, KiCad's simulator, PSpice).
-- NAME.asc  LTspice schematic: every part with its reference (R1, D1, V1) and value, joined by
-            net labels (same name = same wire), ready to Run.
+- NAME.asc  LTspice schematic drawn as one connected circuit: the Arduino pins inside a U1 box,
+            each module in a dashed box, real wires between them, GND symbols, ready to Run.
 - an SVG    drawn in the usual EE style: Arduino as a chip box with pin numbers, parts with
             reference and value, 5V/3.3V power arrows, GND symbols, net labels.
 
@@ -156,7 +156,7 @@ def from_wiring(spec: dict, sketch_src: str = "", pins: dict | None = None, titl
             sh.parts.append(Part("R", sh._ref("R"), p, "GND", "100Meg", f"pin {p} input", board=True))
     if not any(p.board for p in sh.parts) and not sh.parts:
         raise ValueError("nothing to draw: the wiring has no parts")
-    return Result(_cir(sh), _asc(sh), _svg(sh, spec), notes, len(sh.parts), list(sh.parts))
+    return Result(_cir(sh), _asc(sh, str(spec.get("board", ""))), _svg(sh, spec), notes, len(sh.parts), list(sh.parts))
 
 
 def _kind(state) -> tuple:
@@ -293,31 +293,130 @@ def adc(volts: float, vref: float = 5.0) -> int:
 # LTspice symbol pin offsets (rotation R0): (top / + / anode), (bottom / - / cathode)
 ASC_SYM = {"R": ("res", (16, 16), (16, 96)), "D": ("diode", (16, 0), (16, 64)),
            "V": ("voltage", (0, 16), (0, 96)), "C": ("cap", (16, 0), (16, 64))}
+COL, ROW, BUS = 176, 176, 48
 
 
-def _asc(sh: Sheet) -> str:
-    lines = ["Version 4", "SHEET 1 1600 900"]
-    per_row, cw, ch = 6, 224, 288
-    for i, p in enumerate(sh.parts):
-        r, c = divmod(i, per_row)
-        x, y = 96 + c * cw, 96 + r * ch
-        sym, pa, pb = ASC_SYM[p.kind]
-        for (dx, dy), net, up in ((pa, p.a, True), (pb, p.b, False)):
-            px, py = x + dx, y + dy
-            ly = py - 32 if up else py + 32
-            lines.append(f"WIRE {px} {py} {px} {ly}")
-            lines.append(f"FLAG {px} {ly} {node(net)}")
-        lines += [f"SYMBOL {sym} {x} {y} R0", f"SYMATTR InstName {p.ref}", f"SYMATTR Value {p.value}"]
+def _group(p: Part) -> str:
+    if p.board or p.caption.startswith("On the Arduino board"):
+        return "Arduino"
+    grp, _, what = p.caption.partition(": ")
+    return grp if what else ""
+
+
+def _chains(parts: list[Part], everything: list[Part]) -> list[list[Part]]:
+    """Columns of parts: a part goes under the one above when the net between them joins only
+    those two (e.g. LED resistor -> LED), so that wire is drawn straight down."""
+    count = {}
+    for p in everything:
+        for n in (p.a, p.b):
+            count[n] = count.get(n, 0) + 1
+    left, out = list(parts), []
+    while left:
+        col = [left.pop(0)]
+        while col[-1].b != "GND" and count[col[-1].b] == 2:
+            nxt = next((q for q in left if q.a == col[-1].b and _group(q) == _group(col[-1])), None)
+            if not nxt:
+                break
+            left.remove(nxt)
+            col.append(nxt)
+        out.append(col)
+    return out
+
+
+def _asc(sh: Sheet, board: str = "") -> str:
+    """LTspice schematic drawn as one connected circuit: the Arduino pins (sources, ADC inputs,
+    the board's own LED) inside a U1 box, each module in its own dashed box, every net a real wire
+    (a bus above the parts for the upper pins, one below for the lower pins), GND symbols."""
+    groups = []
+    for p in sh.parts:
+        g = _group(p)
+        if g not in groups:
+            groups.append(g)
+    groups.sort(key=lambda g: (g != "Arduino", g == ""))
+    cols, gcols = [], {}
+    for g in groups:
+        for ch in _chains([p for p in sh.parts if _group(p) == g], sh.parts):
+            gcols.setdefault(g, []).append(len(cols))
+            cols.append(ch)
+    up, down = {}, {}                          # net -> [x of the pins that join it]
+    x0 = 160
+    xs, x = [], x0
+    prev = None
+    for i, ch in enumerate(cols):
+        g = _group(ch[0])
+        if prev is not None and g != prev:
+            x += 96                            # gap between boxes
+        xs.append(x)
+        prev = g
+        x += COL
+    for i, ch in enumerate(cols):
+        if ch[0].a != "GND":
+            up.setdefault(ch[0].a, []).append(xs[i])
+        if ch[-1].b != "GND":
+            down.setdefault(ch[-1].b, []).append(xs[i])
+    span = {"R": 80, "V": 80, "D": 64, "C": 64}
+    unets = sorted(up, key=lambda n: min(up[n]))
+    dnets = sorted(down, key=lambda n: min(down[n]))
+    y0 = 160 + BUS * (len(unets) + 1)          # top pin of the first row of parts
+    ylow = y0 + max(ROW * (len(ch) - 1) + span[ch[-1].kind] for ch in cols)
+    yu = {n: y0 - 64 - BUS * k for k, n in enumerate(reversed(unets))}
+    yd = {n: ylow + 112 + BUS * k for k, n in enumerate(dnets)}
+    right = (xs[-1] if xs else x0) + COL
+    links = [n for n in unets if n in down]
+    xl = {n: right + 32 + BUS * k for k, n in enumerate(links)}
+    lines = ["Version 4", f"SHEET 1 {right + BUS * (len(links) + 2)} {ylow + 112 + BUS * len(dnets) + 400}"]
+    wires, flags = [], []
+    for i, ch in enumerate(cols):
+        X = xs[i]
+        y = y0
+        for k, p in enumerate(ch):
+            sym, (dx, dy), _ = ASC_SYM[p.kind]
+            lines += [f"SYMBOL {sym} {X - dx} {y - dy} R0", f"SYMATTR InstName {p.ref}",
+                      f"SYMATTR Value {p.value}"]
+            if k == 0 and p.a == "GND":
+                wires.append((X, y, X, y - 32))
+                flags.append((X, y - 32, "0"))
+            if k + 1 < len(ch):
+                wires.append((X, y + span[p.kind], X, y + ROW))
+            y += ROW if k + 1 < len(ch) else span[p.kind]
+        if ch[0].a != "GND":
+            wires.append((X, y0, X, yu[ch[0].a]))
+        if ch[-1].b == "GND":
+            wires.append((X, y, X, y + 32))
+            flags.append((X, y + 32, "0"))
+        else:
+            wires.append((X, y, X, yd[ch[-1].b]))
+    for nets, ys in ((up, yu), (down, yd)):
+        for n, px in nets.items():
+            pts = sorted(set(px + ([xl[n]] if n in xl else [])))
+            wires += [(a, ys[n], b, ys[n]) for a, b in zip(pts, pts[1:])]
+            flags.append((pts[0], ys[n], node(n)))
+    for n in links:
+        wires.append((xl[n], yu[n], xl[n], yd[n]))
+    lines += [f"WIRE {a} {b} {c} {d}" for a, b, c, d in wires]
+    lines += [f"FLAG {a} {b} {n}" for a, b, n in flags]
+    # boxes: U1 = the Arduino, a dashed box per module
+    for g, idx in gcols.items():
+        if not g:
+            continue
+        bx1, bx2 = xs[idx[0]] - 64, xs[idx[-1]] + 112
+        lines.append(f"RECTANGLE Normal {bx1} {y0 - 40} {bx2} {ylow + 80} {1 if g == 'Arduino' else 2}")
+        name = (f"U1 {BOARDS.get(board.lower(), board) if board else 'Arduino'}" if g == "Arduino" else g)
+        lines.append(f"TEXT {bx1 + 8} {ylow + 64} Left 1 ;{name}")
+    lines.append(f"TEXT {x0 - 64} 48 Left 3 ;{sh.title} (Arduino MCP): press Run, then click a wire to plot it")
+    lines.append(f"TEXT {x0 - 64} 96 Left 1 ;Arduino pins: OUTPUT = 5 V source, INPUT = 100Meg (ADC input). "
+                 "GND = the triangle symbol.")
+    # one line per part below the drawing, so nothing overlaps
+    y = ylow + 112 + BUS * len(dnets) + 32
+    for p in sh.parts:
         if p.caption:
-            lines.append(f"TEXT {x - 32} {y + 176} Left 1 ;{p.caption}")
-    y0 = 96 + (math.ceil(len(sh.parts) / per_row)) * ch
-    lines.append(f"TEXT 64 {y0} Left 2 !{_tran(sh)}")
-    if sh.steps:
-        lines.append(f"TEXT 64 {y0 + 40} Left 2 !.param Rsoil=10k")
-        lines.append(f"TEXT 64 {y0 + 80} Left 2 !{sh.steps}")
-    if any(p.kind == "D" for p in sh.parts):
-        lines.append(f"TEXT 64 {y0 + 120} Left 2 !{LED_MODEL}")
-    lines.append(f"TEXT 64 32 Left 3 ;{sh.title} (Arduino MCP). Same net name = same wire.")
+            lines.append(f"TEXT {x0 - 64} {y} Left 1 ;{p.ref}: {p.caption}")
+            y += 32
+    y += 16
+    for d in [_tran(sh), *([".param Rsoil=10k", sh.steps] if sh.steps else []),
+              *([LED_MODEL] if any(p.kind == "D" for p in sh.parts) else [])]:
+        lines.append(f"TEXT {x0 - 64} {y} Left 2 !{d}")
+        y += 40
     return "\n".join(lines) + "\n"
 
 

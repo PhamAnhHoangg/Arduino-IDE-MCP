@@ -1,6 +1,7 @@
 // Arduino MCP add-on for Arduino IDE 2 (a VS Code extension; Arduino IDE 2 runs them).
 // 1. "Project dashboard" button (bottom bar): opens <sketch>_dashboard.html of the open sketch in a
-//    panel beside the code, with buttons: Check wiring, Compile, Upload, Live plot.
+//    panel beside the code, with buttons: Check wiring, Compile, Live plot, Simulate, Ask Claude.
+//    (No Upload button: the IDE's own Upload arrow, top left, does that.)
 // 2. Live wiring check: every save re-checks the sketch's pins against wiring.json, rebuilds the
 //    dashboard and shows a green or red "Wiring" badge in the bottom bar.
 // 3. "Projects" button (bottom bar): all projects in Documents/arduino-mcp-sketches; pick one to open
@@ -72,21 +73,21 @@ async function check(folder, quiet) {
 
 // ---- dashboard panel ----
 function hint(name) {
-  return `<!doctype html><html><body style="font:15px system-ui,sans-serif;background:#0f1730;color:#e8ecff;padding:24px">
+  return `<!doctype html><html><body style="font:15px system-ui,sans-serif;background:radial-gradient(circle at 1px 1px,rgba(120,220,205,.13) 1.2px,transparent 1.6px) 0 0/22px 22px,radial-gradient(900px 520px at 88% -8%,rgba(28,120,128,.45),transparent 62%),radial-gradient(700px 480px at -10% 110%,rgba(90,60,180,.28),transparent 60%),linear-gradient(160deg,#07131a,#0c1d27 55%,#09151e);background-attachment:fixed;color:#e6f4f1;padding:24px;min-height:100vh;margin:0">
 <h2>No dashboard for ${name} yet</h2><p>Click <b>Check wiring</b> above, or ask Claude: <b>"show my ${name}"</b>.</p></body></html>`;
 }
 
 const BAR = `<div id="mcpbar" style="position:relative;z-index:99;display:flex;gap:6px;align-items:center;flex-wrap:wrap;
-padding:6px 10px;background:#0b1226;border-bottom:1px solid #2a3560;font:13px system-ui,sans-serif">
+padding:7px 10px;background:rgba(7,19,26,.86);backdrop-filter:blur(8px);border-bottom:1px solid rgba(110,210,195,.25);font:13px system-ui,sans-serif">
 <button data-a="check">Check wiring</button><button data-a="compile">Compile</button>
-<button data-a="upload">Upload</button><button data-a="plot">Live plot (20 s)</button>
+<button data-a="plot">Live plot (20 s)</button>
 <button data-a="sim">Simulate (LTspice)</button><button data-a="openlt">Open in LTspice</button>
-<button data-a="claude" style="background:#7c3aed;border-color:#a78bfa">Ask Claude</button>
-<span id="mcpmsg" style="color:#9fb0e0;margin-left:6px"></span></div>
-<pre id="mcpout" style="display:none;margin:0;padding:8px 12px;max-height:30vh;overflow:auto;background:#060b18;
-color:#d8e0ff;font:12px ui-monospace,Consolas,monospace;white-space:pre-wrap;border-bottom:1px solid #2a3560"></pre>
-<style>#mcpbar button{background:#1d2a55;color:#e8ecff;border:1px solid #3a4a85;border-radius:6px;padding:4px 10px;cursor:pointer}
-#mcpbar button:hover{background:#2a3b75}#mcpbar button:disabled{opacity:.5;cursor:wait}</style>
+<button data-a="claude" class="ai">✦ Ask Claude</button>
+<span id="mcpmsg" style="color:#8fbcb8;margin-left:6px"></span></div>
+<pre id="mcpout" style="display:none;margin:0;padding:8px 12px;max-height:30vh;overflow:auto;background:#050e13;
+color:#d6efe9;font:12px ui-monospace,Consolas,monospace;white-space:pre-wrap;border-bottom:1px solid rgba(110,210,195,.25)"></pre>
+<style>#mcpbar button{background:rgba(26,64,74,.85);color:#e6f4f1;border:1px solid rgba(110,210,195,.35);border-radius:8px;padding:5px 11px;cursor:pointer;transition:background .15s,box-shadow .15s}
+#mcpbar button:hover{background:rgba(52,209,191,.25);box-shadow:0 0 10px rgba(52,209,191,.35)}#mcpbar button.ai{background:linear-gradient(90deg,#14b8a6,#7c3aed);border-color:#a78bfa;font-weight:600}#mcpbar button:disabled{opacity:.5;cursor:wait}</style>
 <script>(function(){const vs=acquireVsCodeApi();const bar=document.getElementById("mcpbar");
 const tabs=()=>[...document.querySelectorAll("nav button")];
 window.addEventListener("load",()=>{tabs().forEach(b=>{if(b.textContent==="Code")b.style.display="none";
@@ -142,19 +143,12 @@ async function action(a) {
     openFile(path.basename(folder) + ".asc");
     title = "Opening in LTspice";
   } else {
-    if (a === "upload") {  // the board may drive a motor or servo: ask first
-      const yes = await vscode.window.showWarningMessage(
-        `Upload ${path.basename(folder)} to the board now? Motors or servos on it may start moving.`,
-        { modal: true }, "Upload");
-      if (yes !== "Upload") { if (panel) panel.webview.postMessage({ type: "done", title: "Upload cancelled", text: "" }); return; }
-    }
     const tool = { compile: ["check_sketch", { sketch_path: folder }],
-      upload: ["test_on_board", { sketch_path: folder }],
       plot: ["plot", { action: "start", seconds: 20, name: path.basename(folder) }],
       sim: ["ltspice", { sketch_path: folder }] }[a];
     const r = await run(["--ide-run", tool[0], JSON.stringify(tool[1])], 300000);
     text = r.text || "";
-    title = { compile: "Compile", upload: "Upload", plot: "Live plot", sim: "Simulation" }[a] + (r.ok ? ": done" : ": see below");
+    title = { compile: "Compile", plot: "Live plot", sim: "Simulation" }[a] + (r.ok ? ": done" : ": see below");
     const page = (text.match(/[A-Za-z]:[\\/][^\s"']+\.html|\/[^\s"']+\.html/) || [])[0];
     if (a === "plot" && page && fs.existsSync(page)) showPage(page, "Live plot");
   }
@@ -223,16 +217,19 @@ const SYSTEM = [
 
 function chatHtml() {
   return `<!doctype html><html><head><meta charset="utf-8"><style>
-body{margin:0;font:13px system-ui,Segoe UI,sans-serif;background:#0f1730;color:#e8ecff;display:flex;flex-direction:column;height:100vh}
+body{margin:0;font:13px system-ui,Segoe UI,sans-serif;background:radial-gradient(circle at 1px 1px,rgba(120,220,205,.13) 1.2px,transparent 1.6px) 0 0/22px 22px,radial-gradient(900px 520px at 88% -8%,rgba(28,120,128,.45),transparent 62%),radial-gradient(700px 480px at -10% 110%,rgba(90,60,180,.28),transparent 60%),linear-gradient(160deg,#07131a,#0c1d27 55%,#09151e);background-attachment:fixed;color:#e6f4f1;display:flex;flex-direction:column;height:100vh}
 #log{flex:1;overflow:auto;padding:10px 12px}.m{margin:0 0 10px;white-space:pre-wrap;line-height:1.45}
-.you{background:#1d2a55;border-radius:10px;padding:8px 10px}.cl{padding:2px 2px}.step{color:#9fb0e0;font-size:12px}
+.you{background:rgba(52,209,191,.16);border:1px solid rgba(110,210,195,.3);border-radius:12px;padding:8px 10px;margin-left:24px}.cl{padding:2px 2px}.step{color:#8fbcb8;font-size:12px}
 .err{color:#ff8a8a}.ok{color:#6ee7a8}code,pre{font-family:ui-monospace,Consolas,monospace;font-size:12px}
-pre{background:#060b18;border-radius:8px;padding:8px;overflow:auto}
-#quick{display:flex;gap:6px;flex-wrap:wrap;padding:6px 12px;border-top:1px solid #2a3560}
-button{background:#1d2a55;color:#e8ecff;border:1px solid #3a4a85;border-radius:6px;padding:4px 10px;cursor:pointer;font:inherit}
-button:hover{background:#2a3b75}button.go{background:#7c3aed;border-color:#a78bfa}
-#in{display:flex;gap:6px;padding:8px 12px 12px}textarea{flex:1;resize:vertical;min-height:44px;background:#060b18;color:#e8ecff;
-border:1px solid #3a4a85;border-radius:8px;padding:8px;font:inherit}</style></head><body>
+pre{background:#050e13;border-radius:8px;padding:8px;overflow:auto}
+#quick{display:flex;gap:6px;flex-wrap:wrap;padding:6px 12px;border-top:1px solid rgba(110,210,195,.25);background:rgba(7,19,26,.6)}
+button{background:rgba(26,64,74,.85);color:#e6f4f1;border:1px solid rgba(110,210,195,.35);border-radius:8px;padding:4px 10px;cursor:pointer;font:inherit}
+button:hover{background:rgba(52,209,191,.25)}button.go{background:linear-gradient(90deg,#14b8a6,#7c3aed);border-color:#a78bfa;font-weight:600}
+#in{display:flex;gap:6px;padding:8px 12px 12px;background:rgba(7,19,26,.6)}textarea{flex:1;resize:vertical;min-height:44px;background:rgba(5,14,19,.85);color:#e6f4f1;
+border:1px solid rgba(110,210,195,.35);border-radius:8px;padding:8px;font:inherit}</style></head><body>
+<div id="signin" style="display:none;padding:10px 12px;background:linear-gradient(90deg,rgba(20,184,166,.25),rgba(124,58,237,.3));border-bottom:1px solid #a78bfa">
+<b>Sign in to Claude once</b> to use the chat here. It opens claude.ai in your browser; no terminal needed.
+<div style="margin-top:8px"><button class="go" id="login">Sign in</button></div></div>
 <div id="log"><div class="m step">Ask about your code, or tell Claude what to change. It edits the sketch directly,
 then the sketch is compiled. Tip: select lines in the editor first to ask about just those.</div></div>
 <div id="quick"><button data-q="Explain what this sketch does, section by section, for a beginner.">Explain the code</button>
@@ -245,6 +242,8 @@ then the sketch is compiled. Tip: select lines in the editor first to ask about 
 function add(cls,txt){const d=document.createElement("div");d.className="m "+cls;d.textContent=txt;log.appendChild(d);log.scrollTop=1e9;return d}
 let cur=null;
 function send(q){if(!q.trim())return;add("you",q);cur=null;vs.postMessage({q});}
+document.getElementById("login").onclick=()=>vs.postMessage({cmd:"login"});
+log.addEventListener("click",e=>{const a=e.target.closest("a");if(a){e.preventDefault();vs.postMessage({cmd:"url",url:a.dataset.u});}});
 document.getElementById("send").onclick=()=>{send(t.value);t.value="";};
 t.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send(t.value);t.value="";}});
 document.getElementById("quick").onclick=e=>{const q=e.target.dataset&&e.target.dataset.q;if(!q)return;
@@ -253,10 +252,69 @@ window.addEventListener("message",e=>{const m=e.data||{};
 if(m.text){if(!cur)cur=add("cl","");cur.textContent+=m.text;log.scrollTop=1e9;}
 if(m.step){add("step",m.step);cur=null;}
 if(m.done){cur=null;if(m.note)add(m.ok?"ok":"err",m.note);}
-if(m.you)add("you",m.you);});</script></body></html>`;
+if(m.you)add("you",m.you);
+if(m.login)document.getElementById("signin").style.display="block";
+if(m.signedIn)document.getElementById("signin").style.display="none";
+if(m.link){const d=add("step","");const a=document.createElement("a");a.href="#";a.dataset.u=m.link;a.textContent=m.label||m.link;
+a.style.color="#c4b5fd";d.appendChild(a);}});</script></body></html>`;
 }
 
 function chatPost(m) { if (chatPanel) chatPanel.webview.postMessage(m); }
+
+// The Claude CLI, started hidden (a .cmd from npm needs a shell; the .exe doesn't).
+function spawnClaude(claude, args, opts) {
+  const shell = /\.cmd$/i.test(claude);
+  return cp.spawn(shell ? `"${claude}"` : claude, shell ? args.map((a) => `"${a.replace(/"/g, '\\"')}"`) : args,
+    Object.assign({ windowsHide: true, shell, env: process.env }, opts || {}));
+}
+
+// Is Claude signed in on this PC? true / false / null (couldn't tell).
+function signedIn(claude) {
+  return new Promise((res) => {
+    let out = "";
+    const p = spawnClaude(claude, ["auth", "status", "--json"], { cwd: os.homedir() });
+    const t = setTimeout(() => { try { p.kill(); } catch (e) { } res(null); }, 15000);
+    p.stdout.on("data", (d) => { out += d.toString("utf8"); });
+    p.on("error", () => { clearTimeout(t); res(null); });
+    p.on("close", () => {
+      clearTimeout(t);
+      try { res(!!JSON.parse(out.slice(out.indexOf("{"))).loggedIn); } catch (e) { res(null); }
+    });
+  });
+}
+
+// Sign in from the panel: runs "claude auth login" hidden. It opens claude.ai in the browser; the
+// link is shown in the panel too, and a code pasted in the panel goes to the login.
+let loginProc = null;
+function login() {
+  const claude = findClaude();
+  if (!claude || loginProc) return;
+  chatPost({ step: "Signing in: your browser opens claude.ai. Sign in there and press Authorize." });
+  const p = spawnClaude(claude, ["auth", "login", "--claudeai"], { cwd: os.homedir() });
+  loginProc = p;
+  let out = "", shown = false, asked = false;
+  const seen = (d) => {
+    out += d.toString("utf8");
+    const url = (out.match(/https:\/\/\S+/) || [])[0];
+    if (url && !shown && /\s/.test(out.slice(out.indexOf(url) + url.length, out.indexOf(url) + url.length + 1))) {
+      shown = true;
+      chatPost({ link: url, label: "Browser didn't open? Click here to sign in" });
+    }
+    if (!asked && /paste code/i.test(out)) {
+      asked = true;
+      chatPost({ step: "If claude.ai shows a code after signing in, paste it in the box below and press Send." });
+    }
+  };
+  p.stdout.on("data", seen);
+  p.stderr.on("data", seen);
+  p.on("error", (e) => { loginProc = null; chatPost({ done: true, ok: false, note: "Sign-in didn't start: " + e.message }); });
+  p.on("close", async () => {
+    loginProc = null;
+    const ok = await signedIn(claude);
+    chatPost(ok ? { signedIn: true, done: true, ok: true, note: "✓ Signed in. Ask away." }
+      : { login: true, done: true, ok: false, note: "Not signed in yet. Press Sign in to try again." });
+  });
+}
 
 function context() {
   const ed = vscode.window.activeTextEditor;
@@ -278,13 +336,12 @@ function ask(q) {
       "Install it (claude.ai/download or: npm install -g @anthropic-ai/claude-code), sign in once, then click Send again." });
     return;
   }
+  if (loginProc) { loginProc.stdin.write(q.trim() + "\n"); chatPost({ step: "code sent to the sign-in" }); return; }
   if (chatProc) { chatPost({ done: true, ok: false, note: "Claude is still answering. Wait, or press Stop." }); return; }
   const args = ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits",
     "--allowedTools", "Read,Edit,Write,Glob,Grep", "--append-system-prompt", SYSTEM];
   if (chatSession) args.push("--resume", chatSession);
-  const shell = /\.cmd$/i.test(claude);
-  const proc = cp.spawn(shell ? `"${claude}"` : claude, shell ? args.map((a) => `"${a.replace(/"/g, '\\"')}"`) : args,
-    { cwd: folder, windowsHide: true, shell, env: process.env });
+  const proc = spawnClaude(claude, args, { cwd: folder });
   chatProc = proc;
   let buf = "", edited = false, gotText = false, loginNeeded = false;
   proc.stdout.on("data", (d) => {
@@ -311,19 +368,24 @@ function ask(q) {
         const r = String(ev.result || "Claude stopped with an error.");
         loginNeeded = /not logged in|\/login|log ?in/i.test(r);
         chatPost({ done: true, ok: false, note: loginNeeded
-          ? "Claude Code isn't signed in on this PC yet. Once: open PowerShell, run  claude , type  /login , sign in in the browser, then  /exit . Then press Send again."
-          : r });
+          ? "Claude isn't signed in on this PC yet. Press Sign in above (one time), then Send again."
+          : r, login: loginNeeded || undefined });
+        if (chatProc === proc) chatProc = null;   // the answer is over: a next Send may start
       }
     }
   });
   let errTxt = "";
   proc.stderr.on("data", (d) => { errTxt += d.toString("utf8"); });
+  proc.on("error", (e) => {
+    if (chatProc === proc) chatProc = null;
+    chatPost({ done: true, ok: false, note: "Claude didn't start: " + e.message });
+  });
   proc.on("close", async (code) => {
-    chatProc = null;
+    if (chatProc === proc) chatProc = null;
     if (loginNeeded) return;
     if (code && !gotText) {
       chatPost({ done: true, ok: false, note: (errTxt.trim().split("\n").slice(-3).join("\n")) ||
-        `Claude stopped (code ${code}). If it asks you to sign in, open Claude Code once in a terminal and log in.` });
+        `Claude stopped (code ${code}).` });
       return;
     }
     if (!edited) { chatPost({ done: true }); return; }
@@ -333,7 +395,7 @@ function ask(q) {
     if (!r.ok && /^Could not run it/.test(r.text || "")) {
       chatPost({ done: true, ok: false, note: "Changed. Compiling didn't run here: " + r.text }); return;
     }
-    chatPost({ done: true, ok: r.ok, note: r.ok ? "✓ Compiles. Save is done; press Upload in the dashboard to try it on the board."
+    chatPost({ done: true, ok: r.ok, note: r.ok ? "✓ Compiles. Saved; press the IDE's Upload arrow (top left) to try it on the board."
       : "✗ It doesn't compile yet:\n" + (r.text || "").split("\n").slice(0, 12).join("\n") + "\nPress \"Fix compile errors\"." });
   });
   proc.stdin.write(q + context());
@@ -350,11 +412,17 @@ function chat(folder) {
       { viewColumn: vscode.ViewColumn.Beside, preserveFocus: false },
       { enableScripts: true, retainContextWhenHidden: true });
     chatPanel.webview.html = chatHtml();
+    const cl = findClaude();     // not signed in yet: show the Sign in button right away
+    if (cl) signedIn(cl).then((ok) => { if (ok === false) chatPost({ login: true }); });
     chatPanel.onDidDispose(() => { chatPanel = null; if (chatProc) chatProc.kill(); chatProc = null; });
     chatPanel.webview.onDidReceiveMessage(async (m) => {
       if (!m) return;
-      if (m.cmd === "stop") { if (chatProc) { chatProc.kill(); chatProc = null; } chatPost({ done: true, ok: false, note: "Stopped." }); return; }
+      if (m.cmd === "stop") { if (chatProc) { chatProc.kill(); chatProc = null; } if (loginProc) { loginProc.kill(); loginProc = null; } chatPost({ done: true, ok: false, note: "Stopped." }); return; }
       if (m.cmd === "new") { chatSession = null; return; }
+      if (m.cmd === "login") return login();
+      if (m.cmd === "url" && /^https:\/\/(claude\.ai|console\.anthropic\.com|platform\.claude\.com)\//.test(m.url || "")) {
+        return vscode.env.openExternal(vscode.Uri.parse(m.url));
+      }
       if (m.cmd === "fix") {
         let errs = lastErrors;
         if (!errs) {
@@ -446,4 +514,4 @@ function activate(context) {
 
 function deactivate() { if (watcher) watcher.close(); }
 
-module.exports = { activate, deactivate };
+module.exports = { activate, deactivate, _chat: chat, _withBar: withBar, _chatHtml: chatHtml };

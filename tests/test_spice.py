@@ -34,19 +34,80 @@ def test_moisture_netlist_models_pins_probe_and_builtin_led():
     assert r.notes == []
 
 
-def test_asc_joins_parts_by_net_labels_on_symbol_pins():
+def _asc_nets(asc: str, labels: bool = True) -> dict:
+    """What LTspice would join: wire ends that touch, a wire end on another wire, same FLAG
+    name. Returns {(ref, 0 or 1): net id} for every symbol pin."""
+    wires, flags, pins, ref = [], [], {}, None
+    for l in asc.splitlines():
+        f = l.split()
+        if f[0] == "WIRE":
+            wires.append(tuple(map(int, f[1:5])))
+        elif f[0] == "FLAG":
+            flags.append((int(f[1]), int(f[2]), f[3]))
+        elif f[0] == "SYMBOL":
+            sym, x, y = f[1], int(f[2]), int(f[3])
+            kind = next(k for k, v in spice.ASC_SYM.items() if v[0] == sym)
+            _, pa, pb = spice.ASC_SYM[kind]
+        elif l.startswith("SYMATTR InstName"):
+            ref = f[2]
+            pins[(ref, 0)] = (x + pa[0], y + pa[1])
+            pins[(ref, 1)] = (x + pb[0], y + pb[1])
+    parent = {}
+
+    def find(p):
+        parent.setdefault(p, p)
+        while parent[p] != p:
+            p = parent[p]
+        return p
+
+    def union(a, b):
+        parent[find(a)] = find(b)
+
+    def on(pt, w):
+        x1, y1, x2, y2 = w
+        return (min(x1, x2) <= pt[0] <= max(x1, x2) and min(y1, y2) <= pt[1] <= max(y1, y2)
+                and (x1 == x2 == pt[0] or y1 == y2 == pt[1]))
+    ends = [(w[0], w[1]) for w in wires] + [(w[2], w[3]) for w in wires]
+    pts = ends + [(x, y) for x, y, _ in flags] + list(pins.values())
+    for w in wires:
+        union((w[0], w[1]), (w[2], w[3]))
+        for p in pts:          # an end, flag or pin lying on a wire joins it (LTspice draws a dot)
+            if on(p, w):
+                union(p, (w[0], w[1]))
+    for x, y, n in flags:      # labels=False: only GND symbols join, every other net needs a wire
+        if labels or n == "0":
+            union((x, y), ("net", n))
+    return {k: find(v) for k, v in pins.items()}
+
+
+def test_asc_is_one_connected_circuit_matching_the_netlist():
     r = spice.from_wiring(SPEC, _src())
     asc = r.asc.splitlines()
     assert asc[0] == "Version 4"
-    syms = [l for l in asc if l.startswith("SYMBOL ")]
-    assert len(syms) == r.parts
-    # every symbol pin gets a wire ending in a FLAG (net label); GND is LTspice's 0
-    assert sum(l.startswith("FLAG") for l in asc) == 2 * r.parts
-    assert "FLAG" in r.asc and " 0\n" in r.asc and "!.step param Rsoil" in r.asc
-    # resistor pins sit at (16,16)/(16,96) of the symbol origin
-    i = next(k for k, l in enumerate(asc) if l.startswith("SYMBOL res"))
-    x, y = map(int, asc[i].split()[2:4])
-    assert f"WIRE {x + 16} {y + 16} {x + 16} {y - 16}" in asc
+    assert sum(l.startswith("SYMBOL ") for l in asc) == r.parts
+    got = _asc_nets(r.asc, labels=False)
+    want = {(p.ref, 0): spice.node(p.a) for p in r.items} | {(p.ref, 1): spice.node(p.b) for p in r.items}
+    for k1 in want:            # two pins share a wire in the drawing exactly when they share a net
+        for k2 in want:
+            assert (got[k1] == got[k2]) == (want[k1] == want[k2]), (k1, k2)
+    broken = _asc_nets(r.asc.replace(next(l for l in asc if l.startswith("WIRE 688 ")) + "\n", ""), labels=False)
+    assert broken[("R4", 0)] != broken[("R2", 0)]     # the checker does see a missing wire
+    assert "U1 Arduino Mega 2560" in r.asc and ";Soil moisture sensor" in r.asc
+    assert sum(l.startswith("RECTANGLE") for l in asc) == 2
+    assert "!.step param Rsoil" in r.asc and "!.model LED_RED" in r.asc
+    # no two text lines on the same spot
+    texts = [tuple(l.split()[1:3]) for l in asc if l.startswith("TEXT")]
+    assert len(texts) == len(set(texts))
+
+
+def test_asc_layout_works_for_the_face_fan():
+    spec = json.loads((ROOT / "examples" / "face_fan_wiring" / "spec.json").read_text())
+    r = spice.from_wiring(spec, "")
+    got = _asc_nets(r.asc, labels=False)
+    want = {(p.ref, 0): spice.node(p.a) for p in r.items} | {(p.ref, 1): spice.node(p.b) for p in r.items}
+    for k1 in want:
+        for k2 in want:
+            assert (got[k1] == got[k2]) == (want[k1] == want[k2]), (k1, k2)
 
 
 def test_svg_is_ee_style():

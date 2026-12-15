@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.20.0
+- **Ask Claude without a terminal** (IDE add-on 0.5.0): when Claude isn't signed in, the chat panel shows a **Sign in** button. It runs the sign-in hidden and opens claude.ai in the browser (a link is shown too); if claude.ai shows a code, paste it in the chat box. Fixed: after a "not signed in" answer the next Send was refused with "Claude is still answering".
+- **LTspice model complete**: the `.asc` is now one connected circuit: the Arduino's pins (sources, ADC inputs, built-in LED) inside a U1 Arduino box, the sensor module in a dashed box, real wires between them, GND symbols, and the part notes and directives listed below the drawing, so no text overlaps. A test checks that every wire in the drawing joins exactly the pins the netlist joins.
+- Dashboard bar: no Upload button any more (the IDE's own Upload arrow does it).
+- New look: dashboard, IDE bar and Ask Claude panel share a dark teal "breadboard" background (dot grid, soft glow) and teal/violet buttons.
+
 ## 0.19.3
 - Fix for the blank Arduino IDE window: the IDE is Chromium, and a window kept behind the user's own is treated as hidden and stops loading. `ide open` now starts it with `--disable-features=CalculateNativeWinOcclusion --disable-background-timer-throttling --disable-renderer-backgrounding`: on Hai's PC it opened in 9.6 s, behind the user's window, without taking focus.
 
