@@ -128,3 +128,75 @@ def test_actuator_stays_ok_between_commands():
         c.feed("@PARTS led:a", now=t)          # the board lists its parts every 2 s
     assert c.health(now=9)["led"]["state"] == "OK"
     assert c.health(now=20)["led"]["state"] == "SILENT"   # board went quiet
+
+
+def _viz():
+    sys.path.insert(0, str(NODE.parent))
+    import arduino_viz_node as v
+    return v
+
+
+MOIST = {"soil": {"id": "soil", "kind": "sensor", "label": "Soil moisture sensor"}, "led": {"id": "led", "kind": "actuator"},
+         "soil_raw": {"id": "soil_raw", "kind": "sensor"}, "soil_dry": {"id": "soil_dry", "kind": "sensor"}}
+
+
+def test_live_view_scene_has_board_parts_bars_and_status():
+    v = _viz()
+    sc = v.build_scene(MOIST, {"soil": 80, "soil_raw": 200, "soil_dry": 0}, {"soil": {"state": "OK"}}, {"led": 1}, "mega")
+    texts = [d.get("text", "") for d in sc]
+    assert "ARDUINO MEGA 2560" in texts
+    assert any("soil 80.0 %" in t for t in texts) and any("raw 200" in t for t in texts)
+    assert sum(1 for d in sc if d["ns"] == "bars") == 3                     # soil, soil_dry, soil_raw under the soil part
+    assert sum(1 for d in sc if d["ns"] == "parts") == 2                    # soil module + LED (sub-topics are not parts)
+    led = next(d for d in sc if d["type"] == "sphere")
+    assert led["rgba"][0] == 1.0                                            # lit
+    soil = next(d for d in sc if d["ns"] == "parts" and d["type"] == "cube")
+    assert soil["rgba"][2] > soil["rgba"][0]                                # wet = blue
+    assert "|" in next(d for d in sc if d["ns"] == "status")["text"]
+
+
+def test_led_auto_follows_dry_flag():
+    v = _viz()
+    sc = v.build_scene(MOIST, {"soil_dry": 1}, {}, {"led": -1})
+    assert any(d.get("text", "").startswith("led: ON (auto)") for d in sc)
+    sc = v.build_scene(MOIST, {"soil_dry": 0}, {}, {"led": -1})
+    assert any(d.get("text", "").startswith("led: off (auto)") for d in sc)
+
+
+def test_rviz_config_and_gazebo_world():
+    v = _viz()
+    cfg = v.rviz_config(camera=True, gazebo=True)
+    assert "/arduino/markers" in cfg and "/arduino/camera/image_raw" in cfg and "/arduino/gazebo/image" in cfg
+    assert "Fixed Frame: arduino" in cfg
+    import xml.dom.minidom
+    sdf = v.world_sdf(MOIST, "mega")
+    xml.dom.minidom.parseString(sdf)                                        # valid XML
+    assert "<topic>arduino/gazebo/image</topic>" in sdf and "gz-sim-sensors-system" in sdf
+
+
+def test_camera_pipe_frames(tmp_path):
+    v = _viz()
+    fake = tmp_path / "cam.py"
+    fake.write_text("import struct,sys\nd=bytes(2*2*3)\nfor _ in range(2): sys.stdout.buffer.write(struct.pack('<4sHHI',b'FRM0',2,2,len(d))+d)\nsys.stdout.flush()\n")
+    cam = v.CameraPipe([sys.executable, str(fake)])
+    it = cam.frames()
+    assert next(it)[:2] == (2, 2) and next(it)[:2] == (2, 2)
+    import pytest
+    with pytest.raises(EOFError):
+        next(it)
+
+
+def test_viz_print_runs_without_ros(tmp_path):
+    p = tmp_path / "parts.json"
+    p.write_text(json.dumps(list(MOIST.values())))
+    out = subprocess.run([sys.executable, str(NODE.parent / "arduino_viz_node.py"), "--print", "--parts", str(p),
+                          "--values", '{"soil": 40}'], capture_output=True, text=True, timeout=30).stdout
+    assert "ARDUINO MEGA 2560" in out and "soil 40.0 %" in out
+
+
+def test_view_action_in_tool_and_dashboard():
+    src = (ROOT / "arduino_mcp.py").read_text()
+    assert 'if a == "view":' in src and "view_stop" in src
+    js = (ROOT / "ide-extension" / "extension.js").read_text()
+    assert 'data-a="rviz"' in js and 'action: "view"' in js
+    assert (ROOT / "skills" / "ros2-live-view" / "SKILL.md").exists()

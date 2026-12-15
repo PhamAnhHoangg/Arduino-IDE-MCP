@@ -2430,18 +2430,24 @@ def _spec_for(wiring: str, sketch_path: str) -> tuple[dict, Path | None]:
 
 @tool
 def ros2(action: str = "check", wiring: str = "", sketch_path: str = "", port: str = "",
-         seconds: float = 5, board_lines: list[str] = [], sim: bool = False) -> str:
+         seconds: float = 5, board_lines: list[str] = [], sim: bool = False, camera: int = -1,
+         gazebo: bool = False, gazebo_gui: bool = False) -> str:
     """ROS 2 serial bridge (any board, no micro-ROS). setup: copy RosBridge.h + bridge node +
     parts.json into the sketch folder. start: run the bridge node in the background (in WSL if ROS 2
     is there; a Windows COM port works without usbipd), port=COM5 or sim=True for a pretend board.
-    topics: list the /arduino topics with one value each. stop: stop the bridge.
+    topics: list the /arduino topics with one value each. stop: stop the bridge (and the live view).
+    view: live 3D view in RViz2 (board + parts coloured by health, live value bars, LED glow); camera=0 adds
+    the laptop webcam; gazebo=True adds a Gazebo world of the build with a camera (gazebo_gui=True also opens
+    the Gazebo window). view_stop: close it. Opens windows: only when the user asked for the view.
     check: every part the wiring spec needs vs what answers (ROS 2 /arduino/health if the node
     runs, else reads Serial): MISSING / SILENT / ERROR / BY_EYE.
     wiring: wiring.json path (default: sketch folder). board_lines: test with given board output."""
     import ros2_tools as rt
     a = action.lower().strip()
     if a == "stop":
-        return rt.stop_bridge()
+        return rt.stop_bridge() + ("\n" + rt.stop_view() if rt._view_pidfile().exists() else "")
+    if a == "view_stop":
+        return rt.stop_view()
     if a == "topics":
         return rt.topics(seconds)
     spec, folder = _spec_for(wiring, sketch_path)
@@ -2451,13 +2457,25 @@ def ros2(action: str = "check", wiring: str = "", sketch_path: str = "", port: s
             return "Which project? Give sketch_path (the project name works)."
         _step("starting the ROS 2 bridge")
         return rt.start_bridge(folder, port, sim)
+    if a == "view":
+        if not folder:
+            return "Which project? Give sketch_path (the project name works)."
+        pre = ""
+        if not (Path(folder) / "ros2" / "parts.json").exists():
+            pre += rt.setup(Path(folder), spec, port).split("\n", 1)[0] + "\n"
+        if not rt._pidfile().exists():     # nothing feeds the view yet: start the bridge (pretend board without a port)
+            _step("starting the ROS 2 bridge" + ("" if port else " with a pretend board"))
+            pre += rt.start_bridge(Path(folder), port, not port).split("\n", 1)[0] + \
+                ("" if port else " (PRETEND BOARD: no port given; ros2 start port=COMx for the real one)") + "\n"
+        _step("opening the live ROS 2 view (RViz2)")
+        return pre + rt.start_view(folder, None if camera < 0 else camera, gazebo, gazebo_gui)
     if a == "setup":
         target = folder or (Path(wiring).expanduser().parent if wiring else SCRATCH / "ros2_project")
         out = rt.setup(target, spec, port)
         _step(f"ros2 setup in {target}")
         return out
     if a != "check":
-        return "action must be setup, start, topics, stop or check."
+        return "action must be setup, start, topics, view, view_stop, stop or check."
     title = f"'{spec.get('title', '')}'" if spec.get("title") else ""
     if board_lines:
         return rt.report(title, parts, rt.health_from_lines(parts, list(board_lines)), "from the given board lines")
@@ -3436,7 +3454,8 @@ def _ide_check(folder: str) -> dict:
     return {"ok": not problems, "problems": problems, "dashboard": str(page)}
 
 
-_IDE_RUN = {"check_sketch": "check_sketch", "test_on_board": "test_on_board", "plot": "plot", "ltspice": "ltspice"}
+_IDE_RUN = {"check_sketch": "check_sketch", "test_on_board": "test_on_board", "plot": "plot", "ltspice": "ltspice",
+            "ros2": "ros2"}
 
 
 def _ide_run(name: str, args: dict) -> dict:
@@ -3444,7 +3463,7 @@ def _ide_run(name: str, args: dict) -> dict:
     fn = globals()[_IDE_RUN[name]]
     text = getattr(fn, "__wrapped__", fn)(**args)
     head = text.lstrip().split("\n", 1)[0].upper()
-    ok = any(w in head for w in ("OK", "PASS", "PLOT ", "LIVE", "LTSPICE")) and "SIMULATION FAILED" not in text and "NO LIVE" not in head and not any(w in head for w in ("FAIL", "ERROR", "NEED"))
+    ok = any(w in head for w in ("OK", "PASS", "PLOT ", "LIVE", "LTSPICE", "ROS 2", "BRIDGE")) or "LIVE VIEW RUNNING" in text and "SIMULATION FAILED" not in text and "NO LIVE" not in head and not any(w in head for w in ("FAIL", "ERROR", "NEED"))
     return {"ok": ok, "text": text}
 
 

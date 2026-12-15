@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.23.0
+- **New skill `ros2-live-view`: the project live in RViz2, and in Gazebo with a camera.** `ros2` action `view` draws the board and every part (from parts.json) in RViz2: coloured by health, a live bar and number per sensor value, the soil probe brown when dry and blue when wet, the LED glowing when on (also in auto mode), and a status line with all values. If no bridge runs, it starts one (on the pretend board when no port is given, and says so).
+- `camera=0`: the laptop webcam picture in RViz2 (`ros2/camera_pipe.py` captures it on Windows, since WSL can't see the webcam). `gazebo=True`: a Gazebo Harmonic world of the build on a table with a camera looking at it, bridged to ROS 2 and shown in RViz2; `gazebo_gui=True` also opens Gazebo. `view_stop` closes it; `stop` ends bridge and view.
+- IDE add-on 0.7.0: dashboard buttons **3D live (RViz2)** and **Gazebo + camera**.
+
 ## 0.22.2
 - ROS 2 health: an actuator (the LED) answers only when commanded, so it stays OK while the board is alive and lists it, instead of turning SILENT a few seconds after a command. Before its first command it shows IDLE ("ready, no command yet").
 

@@ -1,6 +1,6 @@
 // Arduino MCP add-on for Arduino IDE 2 (a VS Code extension; Arduino IDE 2 runs them).
 // 1. "Project dashboard" button (bottom bar): opens <sketch>_dashboard.html of the open sketch in a
-//    panel beside the code, with buttons: Check wiring, Compile, Live plot, Simulate, Background.
+//    panel beside the code, with buttons: Check wiring, Compile, Live plot, Simulate, 3D live (RViz2), Gazebo, Background.
 //    (No Upload button: the IDE's own Upload arrow, top left, does that.)
 // 2. Live wiring check: every save re-checks the sketch's pins against wiring.json, rebuilds the
 //    dashboard and shows a green or red "Wiring" badge in the bottom bar.
@@ -79,6 +79,8 @@ padding:7px 10px;background:rgba(7,19,26,.86);backdrop-filter:blur(8px);border-b
 <button data-a="check">Check wiring</button><button data-a="compile">Compile</button>
 <button data-a="plot">Live plot (20 s)</button>
 <button data-a="sim">Simulate (LTspice)</button><button data-a="openlt">Open in LTspice</button>
+<button data-a="rviz" title="Live 3D view of the project in ROS 2 RViz2">3D live (RViz2)</button>
+<button data-a="gazebo" title="RViz2 plus a Gazebo world of the build with a camera">Gazebo + camera</button>
 <button data-a="bg" title="Put your own picture behind the dashboard">🖼 Background</button>
 <span id="mcpmsg" style="color:#8fbcb8;margin-left:6px"></span></div>
 <pre id="mcpout" style="display:none;margin:0;padding:8px 12px;max-height:30vh;overflow:auto;background:#050e13;
@@ -232,10 +234,12 @@ async function action(a) {
   } else {
     const tool = { compile: ["check_sketch", { sketch_path: folder }],
       plot: ["plot", { action: "start", seconds: 20, name: path.basename(folder) }],
-      sim: ["ltspice", { sketch_path: folder }] }[a];
+      sim: ["ltspice", { sketch_path: folder }],
+      rviz: ["ros2", { action: "view", sketch_path: folder }],
+      gazebo: ["ros2", { action: "view", sketch_path: folder, gazebo: true, gazebo_gui: true }] }[a];
     const r = await run(["--ide-run", tool[0], JSON.stringify(tool[1])], 300000);
     text = r.text || "";
-    title = { compile: "Compile", plot: "Live plot", sim: "Simulation" }[a] + (r.ok ? ": done" : ": see below");
+    title = { compile: "Compile", plot: "Live plot", sim: "Simulation", rviz: "3D live view", gazebo: "Gazebo view" }[a] + (r.ok ? ": done" : ": see below");
     const page = (text.match(/[A-Za-z]:[\\/][^\s"']+\.html|\/[^\s"']+\.html/) || [])[0];
     if (a === "plot" && page && fs.existsSync(page)) showPage(page, "Live plot");
   }

@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -72,7 +73,8 @@ def setup(folder: Path, spec: dict, port: str = "") -> str:
     ros = folder / "ros2"
     ros.mkdir(exist_ok=True)
     shutil.copy2(ROS_DIR / "arduino_bridge_node.py", ros / "arduino_bridge_node.py")
-    shutil.copy2(ROS_DIR / "serial_pipe.py", ros / "serial_pipe.py")
+    for name in ("serial_pipe.py", "arduino_viz_node.py", "camera_pipe.py"):
+        shutil.copy2(ROS_DIR / name, ros / name)
     parts = expected_parts(spec)
     for pid, kind in sketch_parts(folder).items():     # names the sketch itself declares, e.g. soil_raw
         parts.setdefault(pid, {"kind": kind, "label": pid, "type": "sketch"})
@@ -203,6 +205,90 @@ def stop_bridge() -> str:
     except Exception as e:
         return f"Stopping the bridge: {e}"
     return "ROS 2 bridge stopped."
+
+
+def _view_pidfile() -> Path:
+    return Path.home() / ".arduino-mcp-ros2-view.json"
+
+
+def _board_of(folder: Path) -> str:
+    y = folder / "sketch.yaml"
+    t = y.read_text(encoding="utf-8", errors="replace").lower() if y.exists() else ""
+    return next((b for b in ("mega", "nano", "uno") if b in t), "mega")
+
+
+def start_view(folder: Path, camera: int | None = None, gazebo: bool = False, gazebo_gui: bool = False) -> str:
+    """Open the live 3D view: RViz2 with the board and parts drawn from parts.json, live from the bridge's
+    topics. camera=0 adds the laptop webcam picture; gazebo=True also runs a Gazebo world of the build with a
+    camera looking at it (no Gazebo window unless gazebo_gui=True). Runs in WSL when ROS 2 is there."""
+    folder = Path(folder)
+    ros = folder / "ros2"
+    for name in ("arduino_viz_node.py", "camera_pipe.py"):       # older setups: add the new files
+        if ros.is_dir() and not (ros / name).exists():
+            shutil.copy2(ROS_DIR / name, ros / name)
+    if not (ros / "parts.json").exists():
+        return "Run ros2 setup for this project first (it writes ros2/parts.json)."
+    base = find_ros2()
+    if not base:
+        return install_hint()
+    stop_view()
+    board = _board_of(folder)
+    viz = ["python3", "-u", "arduino_viz_node.py", "--parts", "parts.json", "--board", board, "--rviz"]
+    if camera is not None:
+        viz += ["--camera", str(int(camera)), "--win-python", wsl_path(sys.executable) if base[0] == "wsl" else sys.executable]
+    steps = []
+    if gazebo or gazebo_gui:
+        spec = importlib.util.spec_from_file_location("arduino_viz_node", ROS_DIR / "arduino_viz_node.py")
+        vz = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(vz)
+        parts = {p["id"]: p for p in json.loads((ros / "parts.json").read_text(encoding="utf-8"))}
+        (ros / "world.sdf").write_text(vz.world_sdf(parts, board), encoding="utf-8")
+        viz.append("--gazebo")
+        steps += ["gz sim -s -r --headless-rendering world.sdf &",
+                  "ros2 run ros_gz_bridge parameter_bridge '/arduino/gazebo/image@sensor_msgs/msg/Image[gz.msgs.Image' &"]
+        if gazebo_gui:
+            steps.append("gz sim -g &")
+    q = " ".join(f"'{a}'" for a in viz)
+    script = " ".join(steps) + f" {q}; kill $(jobs -p) 2>/dev/null; pkill -f 'gz sim' 2>/dev/null; true"
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    log = open(ros / "view.log", "w", encoding="utf-8")
+    if base[0] == "wsl":
+        cmd = base + [f"source /opt/ros/{DISTRO}/setup.bash && cd '{wsl_path(ros)}' && {script}"]
+    else:
+        cmd = ["bash", "-lc", f"cd '{ros}' && {script}"]
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, creationflags=flags, cwd=str(ros))
+    _view_pidfile().write_text(json.dumps({"pid": p.pid, "wsl": base[0] == "wsl", "folder": str(folder)}))
+    time.sleep(6)
+    if p.poll() is not None:
+        tail = (ros / "view.log").read_text(encoding="utf-8", errors="replace")[-800:]
+        return f"LIVE VIEW DID NOT START (exit {p.returncode}). Log {ros / 'view.log'}:\n{tail}"
+    extra = (", the webcam picture" if camera is not None else "") + \
+            (", a Gazebo world with a camera looking at the build" if gazebo or gazebo_gui else "")
+    return (f"LIVE VIEW RUNNING: RViz2 shows the {board} and {len(json.loads((ros / 'parts.json').read_text()))} parts, "
+            f"coloured by health, with live value bars{extra}. It follows the bridge (ros2 start). "
+            f"Closing the RViz2 window ends it; or ros2 action view_stop. Log: {ros / 'view.log'}")
+
+
+def stop_view() -> str:
+    f = _view_pidfile()
+    if not f.exists():
+        return "No live view running."
+    info = json.loads(f.read_text())
+    f.unlink()
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/PID", str(info["pid"]), "/T", "/F"], capture_output=True, timeout=20,
+                           stdin=subprocess.DEVNULL, creationflags=flags)
+        else:
+            os.kill(info["pid"], 15)
+        if info.get("wsl") and wsl_distro():
+            for pat in ("arduino_viz_node.py", "rviz2 -d", "gz sim", "parameter_bridge /arduino/gazebo"):
+                subprocess.run(["wsl", "-d", wsl_distro(), "-e", "pkill", "-f", pat], capture_output=True, timeout=20,
+                               stdin=subprocess.DEVNULL, creationflags=flags)
+    except Exception as e:
+        return f"Stopping the live view: {e}"
+    return "Live view closed."
 
 
 def topics(seconds: float = 4) -> str:
