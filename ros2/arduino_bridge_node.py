@@ -15,6 +15,10 @@ short text lines. This node turns them into ROS 2 topics:
   @C servo 90                    <-   /arduino/servo/cmd     std_msgs/Float32
 
 Run (ROS 2 sourced):   python3 arduino_bridge_node.py --port /dev/ttyACM0 --parts parts.json
+ROS 2 in WSL, board on Windows COM5 (no usbipd needed):
+                       python3 arduino_bridge_node.py --port COM5 --parts parts.json
+                       (starts serial_pipe.py with the Windows Python and talks through it)
+No board yet:          python3 arduino_bridge_node.py --sim --parts parts.json
 Try without ROS 2:     python3 arduino_bridge_node.py --mock < board_output.txt
 
 Why a serial bridge and not micro-ROS: micro-ROS does not run on the Mega 2560
@@ -107,7 +111,7 @@ class BridgeCore:
                 row.update(state="NOT_IN_SKETCH", why="in the wiring but the sketch never reports it (no bridge.sensor/bridge.actuator for it)")
             else:
                 row.update(state="NEVER", why="sketch lists it but it never answered: not connected, wrong pin, or dead")
-            if pid not in self.expected and self.expected:
+            if pid not in self.expected and self.expected and pid.split("_")[0] not in self.expected:
                 row["why"] = (row["why"] + "; " if row["why"] else "") + "not in the wiring spec"
             out[pid] = row
         return out
@@ -134,9 +138,106 @@ def run_mock(core: BridgeCore, stream) -> int:
     return 0
 
 
+class PipeLink:
+    """A board reached through another program's stdin/stdout (serial_pipe.py on Windows, or a
+    test board). Same read/write as pyserial."""
+
+    def __init__(self, cmd: list[str]):
+        import subprocess
+        import queue
+        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+        self.q = queue.Queue()
+
+        def pump():
+            while True:
+                b = self.p.stdout.read1(256) if hasattr(self.p.stdout, "read1") else self.p.stdout.read(1)
+                if not b:
+                    self.q.put(None)
+                    return
+                self.q.put(b)
+        threading.Thread(target=pump, daemon=True).start()
+
+    def read(self, n: int = 256) -> bytes:
+        import queue
+        try:
+            b = self.q.get(timeout=0.1)
+        except queue.Empty:
+            return b""
+        if b is None:
+            raise EOFError("the board link closed")
+        return b
+
+    def write(self, b: bytes):
+        self.p.stdin.write(b)
+        self.p.stdin.flush()
+
+    def close(self):
+        self.p.kill()
+
+
+class SimBoard:
+    """A pretend board for trying ROS 2 before the real one is plugged in: says the parts from
+    parts.json exist, sends a slowly changing value for each sensor every second, answers
+    commands with @OK."""
+
+    def __init__(self, parts: dict):
+        self.parts = parts or {"sensor": {"kind": "sensor"}}
+        self.out, self.t0, self.next = b"", time.time(), 0.0
+
+    def read(self, n: int = 256) -> bytes:
+        import math
+        now = time.time()
+        if now >= self.next:
+            self.next = now + 1.0
+            k = now - self.t0
+            decl = ",".join(f"{p}:{'a' if v.get('kind') == 'actuator' else 's'}"
+                            for p, v in self.parts.items() if v.get("kind") != "passive")
+            self.out += f"@PARTS {decl}\n".encode()
+            for p, v in self.parts.items():
+                if v.get("kind") == "sensor":
+                    self.out += f"@D {p} {50 + 45 * math.sin(k / 10):.1f}\n".encode()
+        else:
+            time.sleep(0.05)
+        b, self.out = self.out[:n], self.out[n:]
+        return b
+
+    def write(self, b: bytes):
+        for line in b.decode(errors="replace").splitlines():
+            f = line.split()
+            if len(f) >= 2 and f[0] == "@C":
+                self.out += f"@OK {f[1]}\n".encode()
+
+    def close(self):
+        pass
+
+
+def in_wsl() -> bool:
+    try:
+        return "microsoft" in Path("/proc/version").read_text().lower()
+    except OSError:
+        return False
+
+
+def open_link(args, parts: dict):
+    """The board link: --sim, --cmd, a Windows COM port from inside WSL (through serial_pipe.py
+    and the Windows Python), or a normal serial port."""
+    import re
+    import shlex
+    import subprocess
+    if args.sim:
+        return SimBoard(parts)
+    if args.cmd:
+        return PipeLink(shlex.split(args.cmd))
+    if re.fullmatch(r"COM\d+", args.port, re.I) and in_wsl():
+        pipe = Path(__file__).with_name("serial_pipe.py")
+        win = subprocess.run(["wslpath", "-w", str(pipe)], capture_output=True, text=True).stdout.strip()
+        return PipeLink([args.win_python, "-u", win, args.port, str(args.baud)])
+    import serial
+    return serial.Serial(args.port, args.baud, timeout=0.1)
+
+
 def run_ros(args, core: BridgeCore) -> int:
     import rclpy
-    import serial
     from rclpy.node import Node
     from std_msgs.msg import Float32, String
     from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
@@ -144,7 +245,7 @@ def run_ros(args, core: BridgeCore) -> int:
     class ArduinoBridge(Node):
         def __init__(self):
             super().__init__("arduino_bridge")
-            self.ser = serial.Serial(args.port, args.baud, timeout=0.1)
+            self.ser = open_link(args, core.expected)
             self.lock = threading.Lock()
             self.pubs, self.subs = {}, {}
             self.health_pub = self.create_publisher(String, "/arduino/health", 10)
@@ -154,7 +255,8 @@ def run_ros(args, core: BridgeCore) -> int:
             for pid, info in core.expected.items():
                 if info.get("kind") == "actuator":
                     self.add_cmd(pid)
-            self.get_logger().info(f"bridge on {args.port} @ {args.baud}")
+            where = "a pretend board (--sim)" if args.sim else args.cmd or f"{args.port} @ {args.baud}"
+            self.get_logger().info(f"bridge on {where}")
 
         def add_cmd(self, pid):
             if pid in self.subs:
@@ -169,10 +271,18 @@ def run_ros(args, core: BridgeCore) -> int:
         def reader(self):
             buf = b""
             while rclpy.ok():
-                buf += self.ser.read(256)
+                try:
+                    buf += self.ser.read(256)
+                except EOFError as e:
+                    self.get_logger().error(str(e))
+                    return
                 while b"\n" in buf:
                     raw, buf = buf.split(b"\n", 1)
-                    ev = core.feed(raw.decode("utf-8", "replace"))
+                    text = raw.decode("utf-8", "replace")
+                    if text.startswith("@PIPE_ERROR"):
+                        self.get_logger().error("Windows side: " + text[12:])
+                        continue
+                    ev = core.feed(text)
                     if ev:
                         pid = ev[1]
                         if pid not in self.pubs:
@@ -214,9 +324,40 @@ def main(argv=None) -> int:
     ap.add_argument("--parts", help="parts.json written by the Arduino MCP `ros2 setup`")
     ap.add_argument("--timeout", type=float, default=3.0, help="seconds of silence before a part counts as SILENT")
     ap.add_argument("--mock", action="store_true", help="no ROS 2, no board: read board lines from stdin, print health")
+    ap.add_argument("--sim", action="store_true", help="no board yet: a pretend board sends values for the parts")
+    ap.add_argument("--cmd", help="talk to the board through this program's stdin/stdout")
+    ap.add_argument("--win-python", default="python.exe",
+                    help="Windows Python with pyserial, used for a COMx port from inside WSL")
+    ap.add_argument("--echo", type=float, default=0,
+                    help="no ROS 2: print what would be published for this many seconds (with --sim/--cmd/--port)")
     args = ap.parse_args(argv)
     core = BridgeCore(load_parts(args.parts), args.timeout)
-    return run_mock(core, sys.stdin) if args.mock else run_ros(args, core)
+    if args.mock:
+        return run_mock(core, sys.stdin)
+    if args.echo:
+        return run_echo(args, core)
+    return run_ros(args, core)
+
+
+def run_echo(args, core: BridgeCore) -> int:
+    """Without ROS 2: read the board link for a while and print what the node would publish."""
+    link = open_link(args, core.expected)
+    end, buf = time.time() + args.echo, b""
+    try:
+        while time.time() < end:
+            try:
+                buf += link.read(256)
+            except EOFError:
+                break
+            while b"\n" in buf:
+                raw, buf = buf.split(b"\n", 1)
+                ev = core.feed(raw.decode("utf-8", "replace"))
+                if ev:
+                    print(f"publish /arduino/{ev[1]} {ev[2]:g}", flush=True)
+    finally:
+        link.close()
+    print(json.dumps(core.health(), indent=1))
+    return 0
 
 
 if __name__ == "__main__":

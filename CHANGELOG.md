@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.22.0
+- **ROS 2 for the moisture detector.** The example sketch now uses RosBridge: it publishes /arduino/soil (moisture %), /arduino/soil_raw and /arduino/soil_dry, and the LED listens on /arduino/led/cmd (-1 auto, 0 off, 1 on). Header index updated.
+- `ros2` tool: new actions **start** (runs the bridge in the background, no window), **topics** (live values of every /arduino topic) and **stop**. `sim=True` runs it with a pretend board, so ROS 2 can be tried without the Arduino plugged in.
+- ROS 2 in WSL on Windows: the bridge finds the WSL distro that has ROS 2 Jazzy and reaches the Windows COM port through `ros2/serial_pipe.py` (runs with Windows Python, talks over stdin/stdout; no usbipd, admin rights or firewall prompt).
+- Bridge node: `--sim`, `--cmd`, `--echo` (prints values without ROS, for testing); health no longer flags soil_raw / soil_dry as unknown parts.
+
 ## 0.21.0
 - IDE add-on 0.6.0: the Ask Claude chat is removed (it needed Claude Code signed in on the PC; you work with Claude in the Claude app anyway). Dashboard buttons: Check wiring, Compile, Live plot, Simulate, Open in LTspice, Background.
 

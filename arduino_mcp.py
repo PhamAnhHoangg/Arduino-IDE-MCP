@@ -2430,22 +2430,34 @@ def _spec_for(wiring: str, sketch_path: str) -> tuple[dict, Path | None]:
 
 @tool
 def ros2(action: str = "check", wiring: str = "", sketch_path: str = "", port: str = "",
-         seconds: float = 5, board_lines: list[str] = []) -> str:
+         seconds: float = 5, board_lines: list[str] = [], sim: bool = False) -> str:
     """ROS 2 serial bridge (any board, no micro-ROS). setup: copy RosBridge.h + bridge node +
-    parts.json into the sketch folder. check: every part the wiring spec needs vs what answers
-    (ROS 2 /arduino/health if the node runs, else reads Serial): MISSING / SILENT / ERROR / BY_EYE.
+    parts.json into the sketch folder. start: run the bridge node in the background (in WSL if ROS 2
+    is there; a Windows COM port works without usbipd), port=COM5 or sim=True for a pretend board.
+    topics: list the /arduino topics with one value each. stop: stop the bridge.
+    check: every part the wiring spec needs vs what answers (ROS 2 /arduino/health if the node
+    runs, else reads Serial): MISSING / SILENT / ERROR / BY_EYE.
     wiring: wiring.json path (default: sketch folder). board_lines: test with given board output."""
     import ros2_tools as rt
+    a = action.lower().strip()
+    if a == "stop":
+        return rt.stop_bridge()
+    if a == "topics":
+        return rt.topics(seconds)
     spec, folder = _spec_for(wiring, sketch_path)
     parts = rt.expected_parts(spec)
-    a = action.lower().strip()
+    if a == "start":
+        if not folder:
+            return "Which project? Give sketch_path (the project name works)."
+        _step("starting the ROS 2 bridge")
+        return rt.start_bridge(folder, port, sim)
     if a == "setup":
         target = folder or (Path(wiring).expanduser().parent if wiring else SCRATCH / "ros2_project")
         out = rt.setup(target, spec, port)
         _step(f"ros2 setup in {target}")
         return out
     if a != "check":
-        return "action must be setup or check."
+        return "action must be setup, start, topics, stop or check."
     title = f"'{spec.get('title', '')}'" if spec.get("title") else ""
     if board_lines:
         return rt.report(title, parts, rt.health_from_lines(parts, list(board_lines)), "from the given board lines")

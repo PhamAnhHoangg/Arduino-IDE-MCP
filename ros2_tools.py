@@ -61,6 +61,7 @@ def setup(folder: Path, spec: dict, port: str = "") -> str:
     ros = folder / "ros2"
     ros.mkdir(exist_ok=True)
     shutil.copy2(ROS_DIR / "arduino_bridge_node.py", ros / "arduino_bridge_node.py")
+    shutil.copy2(ROS_DIR / "serial_pipe.py", ros / "serial_pipe.py")
     parts = expected_parts(spec)
     (ros / "parts.json").write_text(json.dumps(
         [{"id": k, **v} for k, v in parts.items()], indent=1), encoding="utf-8")
@@ -89,19 +90,120 @@ def install_hint() -> str:
             f"Until then the check reads the board over Serial instead.")
 
 
+_WSL = {}
+
+
+def wsl_distro() -> str | None:
+    """The WSL distro that has ROS 2 (/opt/ros/<distro>), any of them, not only the default."""
+    if "d" in _WSL:
+        return _WSL["d"]
+    _WSL["d"] = None
+    if sys.platform != "win32" or not shutil.which("wsl"):
+        return None
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        raw = subprocess.run(["wsl", "-l", "-q"], capture_output=True, timeout=20,
+                             stdin=subprocess.DEVNULL, creationflags=flags).stdout
+        names = [n.strip() for n in raw.decode("utf-16-le", "ignore").replace("\x00", "").splitlines() if n.strip()]
+        for name in names:
+            r = subprocess.run(["wsl", "-d", name, "-e", "test", "-f", f"/opt/ros/{DISTRO}/setup.bash"],
+                               capture_output=True, timeout=30, stdin=subprocess.DEVNULL, creationflags=flags)
+            if r.returncode == 0:
+                _WSL["d"] = name
+                break
+    except Exception:
+        pass
+    return _WSL["d"]
+
+
 def find_ros2() -> list[str] | None:
     exe = shutil.which("ros2")
     if exe:
         return [exe]
-    if sys.platform == "win32" and shutil.which("wsl"):
-        try:
-            r = subprocess.run(["wsl", "-e", "bash", "-lc", f"test -f /opt/ros/{DISTRO}/setup.bash && echo yes"],
-                               capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
-            if "yes" in r.stdout:
-                return ["wsl", "-e", "bash", "-lc"]
-        except Exception:
-            pass
-    return None
+    d = wsl_distro()
+    return ["wsl", "-d", d, "-e", "bash", "-lc"] if d else None
+
+
+def wsl_path(p) -> str:
+    """C:\\x\\y -> /mnt/c/x/y (the same file seen from WSL)."""
+    p = str(p)
+    if len(p) > 1 and p[1] == ":":
+        return "/mnt/" + p[0].lower() + p[2:].replace("\\", "/")
+    return p
+
+
+def _pidfile() -> Path:
+    return Path.home() / ".arduino-mcp-ros2-bridge.json"
+
+
+def start_bridge(folder: Path, port: str = "", sim: bool = False) -> str:
+    """Start the bridge node in the background (no window): in WSL when ROS 2 lives there, reaching a
+    Windows COM port through serial_pipe.py and this Python. Log: <folder>/ros2/bridge.log."""
+    folder = Path(folder)
+    ros = folder / "ros2"
+    if not (ros / "arduino_bridge_node.py").exists() or not (ros / "serial_pipe.py").exists():
+        return "Run ros2 setup for this project first (it copies the bridge files)."
+    base = find_ros2()
+    if not base:
+        return install_hint()
+    stop_bridge()
+    src = ["--sim"] if sim else ["--port", port]
+    if not sim and not port:
+        return "Give the board's port (e.g. COM5), or sim=True to try it with a pretend board."
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    log = open(ros / "bridge.log", "w", encoding="utf-8")
+    if base[0] == "wsl":
+        args = " ".join(f"'{a}'" for a in src + ["--parts", "parts.json", "--win-python", wsl_path(sys.executable)])
+        cmd = base + [f"source /opt/ros/{DISTRO}/setup.bash && cd '{wsl_path(ros)}' && "
+                      f"exec python3 -u arduino_bridge_node.py {args}"]
+    else:
+        cmd = [sys.executable, "-u", str(ros / "arduino_bridge_node.py"), *src, "--parts", str(ros / "parts.json")]
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, creationflags=flags,
+                         cwd=str(ros))
+    _pidfile().write_text(json.dumps({"pid": p.pid, "folder": str(folder), "wsl": base[0] == "wsl"}))
+    import time
+    time.sleep(4)
+    out = (ros / "bridge.log").read_text(encoding="utf-8", errors="replace")
+    if p.poll() is not None:
+        return f"The bridge stopped right away. Its log:\n{out[-1500:]}"
+    where = "a pretend board" if sim else port
+    return (f"ROS 2 BRIDGE RUNNING (pid {p.pid}) on {where}" + (f", in WSL ({base[3]})" if base[0] == "wsl" else "")
+            + f". Log: {ros / 'bridge.log'}\n" + out[-600:])
+
+
+def stop_bridge() -> str:
+    f = _pidfile()
+    if not f.exists():
+        return "No bridge was running."
+    info = json.loads(f.read_text())
+    f.unlink()
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/PID", str(info["pid"]), "/T", "/F"], capture_output=True, timeout=20,
+                           stdin=subprocess.DEVNULL, creationflags=flags)
+            if info.get("wsl") and wsl_distro():   # the node itself lives in WSL
+                subprocess.run(["wsl", "-d", wsl_distro(), "-e", "pkill", "-f", "arduino_bridge_node.py"],
+                               capture_output=True, timeout=20, stdin=subprocess.DEVNULL, creationflags=flags)
+        else:
+            os.kill(info["pid"], 15)
+    except Exception as e:
+        return f"Stopping the bridge: {e}"
+    return "ROS 2 bridge stopped."
+
+
+def topics(seconds: float = 4) -> str:
+    """What ROS 2 sees: the /arduino topics and one value of each."""
+    code, out = ros2(["topic", "list"])
+    if code != 0:
+        return f"ros2 topic list failed: {out.strip()[:300]}"
+    names = [t for t in out.split() if t.startswith("/arduino/") and not t.endswith("/cmd") and t != "/arduino/health"]
+    lines = [f"ROS 2 TOPICS: {', '.join(names) or 'no /arduino topics (is the bridge running?)'}"]
+    for t in names:
+        c, v = ros2(["topic", "echo", "--once", t, "std_msgs/msg/Float32"], seconds + 6)
+        val = next((l.split(":", 1)[1].strip() for l in v.splitlines() if l.strip().startswith("data:")), "no value")
+        lines.append(f"  {t} = {val}")
+    return "\n".join(lines)
 
 
 def ros2(args: list[str], timeout: float = 10) -> tuple[int, str]:
@@ -113,7 +215,8 @@ def ros2(args: list[str], timeout: float = 10) -> tuple[int, str]:
     else:
         cmd = base + args
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, encoding="utf-8",
+                           errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return r.returncode, (r.stdout or "") + (r.stderr or "")
     except subprocess.TimeoutExpired:
         return -1, f"timed out after {timeout}s"

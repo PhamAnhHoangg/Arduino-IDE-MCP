@@ -323,6 +323,15 @@ ros2 topic pub --once /arduino/servo/cmd std_msgs/msg/Float32 "{data: 90}"
 ```
 
 Try it without ROS 2: `python ros2/arduino_bridge_node.py --mock < board_output.txt`.
+Without the board: `--sim` pretends to be one (a soil value that rises and falls). `--echo 5` prints the values for 5 seconds without ROS.
+
+**Windows with ROS 2 in WSL:** the `ros2` tool's `start` action finds the WSL distro with ROS 2 Jazzy and starts the bridge there. The COM port stays on Windows: `ros2/serial_pipe.py` runs with Windows Python and passes the serial bytes over stdin/stdout, so no usbipd or admin rights are needed. By hand, inside WSL:
+
+```bash
+python3 ros2/arduino_bridge_node.py --port COM5 --parts ros2/parts.json --win-python python.exe
+```
+
+The moisture detector ([`examples/moisture_detector`](examples/moisture_detector/moisture_detector.ino)) publishes /arduino/soil, /arduino/soil_raw and /arduino/soil_dry; send `-1` (auto), `0` or `1` to /arduino/led/cmd.
 Example sketch: [`examples/ros2_bridge`](examples/ros2_bridge/ros2_bridge.ino).
 </details>
 
