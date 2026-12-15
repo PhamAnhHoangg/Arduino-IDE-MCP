@@ -2,6 +2,7 @@
 
 ## 0.20.3
 - The simulation numbers table on the Pro tab is easier to read (solid dark background, bright text and borders).
+- The A0 net label in the LTspice drawing sits on the wire, clear of R2.
 
 ## 0.20.2
 - LTspice, take two: the .asc is one wired circuit laid out like a hand-drawn schematic (pin D7 source → 10k module resistor → A0 → soil probe → GND, the A0 input hanging off the A0 joint), no boxes, no net-name-only joins, notes and directives below.

@@ -374,12 +374,14 @@ def _asc(sh: Sheet, board: str = "") -> str:
                 y += SPAN[p.kind]
         for j, (r, q) in enumerate(c["branches"]):   # tap the joint, the branch hangs to its right
             jy, bx = y0 + ROW * r, X + COL * (j + 1)
-            wires.append((X if j == 0 else X + COL * j, jy, bx, jy))
+            x1 = X if j == 0 else X + COL * j
+            mid = (x1 + bx) // 2 // 16 * 16       # split there, so the net label sits clear of the parts
+            wires += [(x1, jy, mid, jy), (mid, jy, bx, jy)]
             put(q, bx, jy)
             wires.append((bx, jy + SPAN[q.kind], bx, jy + SPAN[q.kind] + 32))
             flags.append((bx, jy + SPAN[q.kind] + 32, "0"))
             if j == 0:
-                flags.append((X, jy, node(q.a)))
+                flags.append((mid, jy, node(q.a)))
         if c["parts"][0].a != "GND":
             wires.append((X, y0, X, yu[c["parts"][0].a]))
         if c["parts"][-1].b == "GND":
