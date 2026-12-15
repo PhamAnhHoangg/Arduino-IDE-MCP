@@ -93,11 +93,17 @@ def test_asc_is_one_connected_circuit_matching_the_netlist():
     tap = next(l for l in asc if l.startswith("WIRE") and l.split()[2] == l.split()[4])   # a horizontal wire
     broken = _asc_nets(r.asc.replace(tap + "\n", ""), labels=False)
     assert any(broken[k1] != broken[k2] for k1 in want for k2 in want if want[k1] == want[k2])   # checker sees it
-    assert "Arduino Mega 2560 pins" in r.asc and "Soil moisture sensor: probe" in r.asc
-    assert "RECTANGLE" not in r.asc and "!.step param Rsoil" in r.asc
-    # the divider is one column: R1 straight above R2, the A0 input hangs off the joint
+    # the board and the sensor are drawn as blocks (plain lines, no current) with their pins
+    assert "RECTANGLE Normal" in r.asc and ";Arduino Mega" in r.asc and ";sensor module" in r.asc
+    for pin in (";D7", ";A0", ";VCC", ";AO", ";GND"):
+        assert pin in r.asc, pin
+    # joined only by wires: no net-name labels, one ground symbol
+    flags = [l for l in asc if l.startswith("FLAG")]
+    assert flags and all(l.endswith(" 0") for l in flags) and len(flags) == 1
+    assert "!.step param Rsoil" in r.asc
+    # the divider is one column: R1 straight above R2
     pos = {asc[i + 1].split()[2]: tuple(map(int, asc[i].split()[2:4])) for i, l in enumerate(asc) if l.startswith("SYMBOL")}
-    assert pos["R1"][0] == pos["R2"][0] and pos["R2"][1] > pos["R1"][1] and pos["R3"][0] > pos["R2"][0]
+    assert pos["R1"][0] == pos["R2"][0] and pos["R2"][1] > pos["R1"][1] and pos["R3"][0] < pos["R1"][0]
     # no two text lines on the same spot
     texts = [tuple(l.split()[1:3]) for l in asc if l.startswith("TEXT")]
     assert len(texts) == len(set(texts))
@@ -117,7 +123,7 @@ def test_svg_is_the_asc_drawn_like_ltspice():
     r = spice.from_wiring(SPEC, _src())
     svg = r.svg
     assert "background:#c0c0c0" in svg and "#00007f" in svg and "#0000c8" in svg   # LTspice grey, navy, blue
-    for want in (">R1<", ">10k<", ">{Rsoil}<", ">100Meg<", ">A0<", ">D7<", ".step param Rsoil"):
+    for want in (">R1<", ">10k<", ">{Rsoil}<", ">100Meg<", ">A0<", ">D7<", ">VCC<", ">AO<", ".step param Rsoil", "<rect x="):
         assert want in svg, want
     # every wire of the .asc is drawn at the same place
     for l in r.asc.splitlines():

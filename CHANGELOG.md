@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.20.4
+- LTspice drawing with the board: the Arduino is drawn as a board block (plain drawing lines, no current: outline, USB socket, its pins D7 / A0 / GND on the edge) with its pin models inside, the sensor as a module block with VCC / AO / GND pins, and only wires between them. No net-name labels; one GND wire along the bottom to one ground symbol; buses nested so wires don't cross. The dashboard draws the same file.
+
 ## 0.20.3
 - The simulation numbers table on the Pro tab is easier to read (solid dark background, bright text and borders).
 - The A0 net label in the LTspice drawing sits on the wire, clear of R2.

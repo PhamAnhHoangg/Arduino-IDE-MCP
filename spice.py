@@ -76,6 +76,7 @@ class Sheet:
         self.count = {}
         self.steps = ""
         self.inputs: set[str] = set()
+        self.pin_names: dict = {}    # (module label, net) -> the module's pin name (VCC, AO, GND)
 
     def _ref(self, k: str) -> str:
         self.count[k] = self.count.get(k, 0) + 1
@@ -110,6 +111,7 @@ class Sheet:
         ao = next((up[k] for k in ("AO", "A0", "SIG", "OUT", "S") if k in up), None)
         if not vcc:
             return False
+        self.pin_names.update({(label, vcc): "VCC", (label, g): "GND"} | ({(label, ao): "AO"} if ao else {}))
         if ao:
             self.parts.append(Part("R", self._ref("R"), vcc, ao, "10k", f"{label}: module resistor"))
             self.parts.append(Part("R", self._ref("R"), ao, g, "{Rsoil}", f"{label}: probe, wet 1k..dry 1M"))
@@ -285,76 +287,107 @@ def adc(volts: float, vref: float = 5.0) -> int:
 ASC_SYM = {"R": ("res", (16, 16), (16, 96)), "D": ("diode", (16, 0), (16, 64)),
            "V": ("voltage", (0, 16), (0, 96)), "C": ("cap", (16, 0), (16, 64))}
 SPAN = {"R": 80, "V": 80, "D": 64, "C": 64}
-COL, ROW, BUS = 192, 176, 48
+COL, ROW, BUS, TAP = 192, 176, 48, 80
 BOARDS = {"mega": "Arduino Mega 2560", "uno": "Arduino Uno", "nano": "Arduino Nano",
           "nano_33_iot": "Arduino Nano 33 IoT", "leonardo": "Arduino Leonardo"}
 
 
+def _group(p: Part) -> str:
+    """Which drawn block a part belongs to: the Arduino board, a module (caption 'Module: what'), or none."""
+    if p.board:
+        return "Arduino"
+    grp, _, what = p.caption.partition(": ")
+    return grp if what else ""
+
+
 def _order(parts: list[Part]) -> list[Part]:
-    """Left to right like a hand-drawn schematic: the Arduino's output pins (sources) first, then
-    the parts they feed, then the Arduino's inputs (ADC loads)."""
-    src = [p for p in parts if p.kind == "V"]
-    ins = [p for p in parts if p.board and p.kind != "V"]
-    return src + [p for p in parts if p not in src and p not in ins] + ins
+    """Left to right like a hand-drawn schematic: the Arduino block first (its output pins, then its
+    inputs), then each module, then loose parts."""
+    groups = []
+    for p in parts:
+        if _group(p) not in groups:
+            groups.append(_group(p))
+    groups.sort(key=lambda g: (g != "Arduino", g == ""))
+    out = []
+    for g in groups:
+        ps = [p for p in parts if _group(p) == g]
+        out += [p for p in ps if p.kind == "V"] + [p for p in ps if p.kind != "V"]
+    return out
 
 
 def _columns(parts: list[Part]) -> list[dict]:
-    """Columns of parts. A part goes straight under the one above when the net between them joins
-    only those two, or only them plus parts that go from that net to GND (e.g. the Arduino's A0
-    input on a sensor's divider): those hang off the joint as branches to the right."""
+    """Columns of parts, block by block. A part goes straight under the one above when it starts on
+    the net the one above ends on (same block), e.g. a sensor's 10k over its probe. When that joint
+    also goes elsewhere (the Arduino's A0), the column gets a tap: a wire from the joint, up to the
+    block's edge."""
     count = {}
     for p in parts:
         for n in (p.a, p.b):
             count[n] = count.get(n, 0) + 1
     left, cols = list(parts), []
     while left:
-        col = {"parts": [left.pop(0)], "branches": []}     # branches: (row, part)
+        col = {"parts": [left.pop(0)], "taps": []}     # taps: (row, net)
         while True:
-            n = col["parts"][-1].b
-            if n == "GND":
+            n, g = col["parts"][-1].b, _group(col["parts"][-1])
+            nxt = next((q for q in left if q.a == n and _group(q) == g), None) if n != "GND" else None
+            if not nxt:
                 break
-            tops = [q for q in left if q.a == n]
-            if not tops or len(tops) + 1 != count[n]:
-                break
-            nxt = next((q for q in tops if not q.board), tops[0])
-            rest = [q for q in tops if q is not nxt]
-            if any(q.b != "GND" for q in rest):
-                break
-            for q in [nxt] + rest:
-                left.remove(q)
+            left.remove(nxt)
             col["parts"].append(nxt)
-            col["branches"] += [(len(col["parts"]) - 1, q) for q in rest]
+            if count[n] > 2:
+                col["taps"].append((len(col["parts"]) - 1, n))
         cols.append(col)
     return cols
 
 
 def _asc(sh: Sheet, board: str = "") -> str:
-    """LTspice schematic of the whole circuit as ONE drawing: parts left to right, every net a real
-    wire (buses above and below the parts, a divider drawn as one column with its joint tapped),
-    GND symbols, part notes and SPICE directives underneath so no text overlaps."""
+    """LTspice schematic of the whole circuit as ONE drawing joined only by wires: the Arduino board
+    drawn as a block (plain drawing lines, they carry no current) with its pins on the top edge, each
+    module as its own block, every net a wire, and one GND wire along the bottom to one ground.
+    Part notes and SPICE directives go underneath, so no text overlaps."""
     cols = _columns(_order(sh.parts))
-    x, xs = 160, []
+    x, xs, prev = 96, [], None
     for c in cols:
+        g = _group(c["parts"][0])
+        if g != prev:
+            x += 256 if g else 96                     # a block's name goes in its left margin
         xs.append(x)
-        x += COL * (1 + len(c["branches"]))
-    up, down = {}, {}
+        x += COL
+        prev = g
+    up, down, gnd, gin = {}, {}, [], {}     # gin: block -> x of its parts that end on GND
     for c, X in zip(cols, xs):
         if c["parts"][0].a != "GND":
             up.setdefault(c["parts"][0].a, []).append(X)
-        if c["parts"][-1].b != "GND":
+        for r, n in c["taps"]:
+            up.setdefault(n, []).append(X - TAP)
+        if c["parts"][-1].b == "GND":
+            g = _group(c["parts"][0])
+            if g:
+                gin.setdefault(g, []).append(X)
+                if len(gin[g]) == 1:
+                    gnd.append(X)                     # a block reaches GND through one pin
+            else:
+                gnd.append(X)
+        else:
             down.setdefault(c["parts"][-1].b, []).append(X)
-    unets = sorted(up, key=lambda n: -max(up[n] + down.get(n, [])))   # long buses on top
+    lone = {n for n in up if len(set(up[n])) == 1 and n not in down}   # a pin nothing else joins
+    for n in lone:
+        del up[n]
+    span = lambda n: max(up[n] + down.get(n, [])) - min(up[n] + down.get(n, []))
+    unets = sorted(up, key=lambda n: (span(n), -min(up[n])))   # nested: the widest bus on top, no crossings
     dnets = sorted(down, key=lambda n: max(down[n] + up.get(n, [])))
-    y0 = 208 + BUS * len(unets)                     # top pin of the first row of parts
-    yu = {n: y0 - 64 - BUS * k for k, n in enumerate(unets)}
-    bottoms = [y0 + ROW * (len(c["parts"]) - 1) + SPAN[c["parts"][-1].kind] for c in cols]
-    ylow = max(bottoms + [y0 + ROW * r + SPAN[q.kind] for c in cols for r, q in c["branches"]])
-    yd = {n: ylow + 96 + BUS * k for k, n in enumerate(dnets)}
-    right = x - COL + 96
+    y0 = 288 + BUS * len(unets)                     # top pin of the first row of parts
+    edge = y0 - 64                                  # top edge of the blocks: the pins sit on it
+    yu = {n: edge - 48 - BUS * k for k, n in enumerate(unets)}
+    ylow = max(y0 + ROW * (len(c["parts"]) - 1) + SPAN[c["parts"][-1].kind] for c in cols)
+    bottom = ylow + 48                              # bottom edge of the blocks
+    yg = bottom + 48                                # the GND wire
+    yd = {n: yg + BUS * (k + 1) for k, n in enumerate(dnets)}
+    right = x + 32
     links = [n for n in unets if n in down]
-    xl = {n: right + 32 + BUS * k for k, n in enumerate(links)}
-    lines = ["Version 4", f"SHEET 1 {right + BUS * (len(links) + 3)} {ylow + 96 + BUS * len(dnets) + 480}"]
-    wires, flags, syms = [], [], []
+    xl = {n: right + BUS * k for k, n in enumerate(links)}
+    W = right + BUS * (len(links) + 2)
+    wires, flags, syms, art, notes = [], [], [], [], []
 
     def put(p, X, y):
         sym, (dx, dy), _ = ASC_SYM[p.kind]
@@ -372,38 +405,79 @@ def _asc(sh: Sheet, board: str = "") -> str:
                 y += ROW
             else:
                 y += SPAN[p.kind]
-        for j, (r, q) in enumerate(c["branches"]):   # tap the joint, the branch hangs to its right
-            jy, bx = y0 + ROW * r, X + COL * (j + 1)
-            x1 = X if j == 0 else X + COL * j
-            mid = (x1 + bx) // 2 // 16 * 16       # split there, so the net label sits clear of the parts
-            wires += [(x1, jy, mid, jy), (mid, jy, bx, jy)]
-            put(q, bx, jy)
-            wires.append((bx, jy + SPAN[q.kind], bx, jy + SPAN[q.kind] + 32))
-            flags.append((bx, jy + SPAN[q.kind] + 32, "0"))
-            if j == 0:
-                flags.append((mid, jy, node(q.a)))
-        if c["parts"][0].a != "GND":
+        for r, n in c["taps"]:                      # joint -> right -> up to the block's pin
+            jy = y0 + ROW * r
+            wires += [(X, jy, X - TAP, jy), (X - TAP, jy, X - TAP, yu[n])]
+        if c["parts"][0].a in lone:               # just up to its pin: nothing else is on that net
+            wires.append((X, y0, X, edge if _group(c["parts"][0]) else y0 - 32))
+        elif c["parts"][0].a != "GND":
             wires.append((X, y0, X, yu[c["parts"][0].a]))
         if c["parts"][-1].b == "GND":
-            wires.append((X, y, X, y + 32))
-            flags.append((X, y + 32, "0"))
+            g = _group(c["parts"][0])
+            if g and gin[g][0] != X:
+                wires.append((X, y, X, ylow + 24))   # joins the block's own GND line
+            elif g and len(gin[g]) > 1:
+                wires += [(X, y, X, ylow + 24), (X, ylow + 24, X, yg)]
+            else:
+                wires.append((X, y, X, yg))
         else:
             wires.append((X, y, X, yd[c["parts"][-1].b]))
     for nets, ys in ((up, yu), (down, yd)):
         for n, px in nets.items():
             pts = sorted(set(px + ([xl[n]] if n in xl else [])))
             wires += [(a, ys[n], b, ys[n]) for a, b in zip(pts, pts[1:])]
-            flags.append((pts[0], ys[n], node(n)))
     for n in links:
         wires.append((xl[n], yu[n], xl[n], yd[n]))
+    for g, px in gin.items():                       # inside a block: all its GND ends on one line
+        wires += [(a, ylow + 24, b, ylow + 24) for a, b in zip(px, px[1:])]
+    if gnd:                                         # one GND wire, one ground symbol
+        g0 = min(gnd) - 96
+        pts = sorted(set(gnd + [g0]))
+        wires += [(a, yg, b, yg) for a, b in zip(pts, pts[1:])]
+        wires.append((g0, yg, g0, yg + 32))
+        flags.append((g0, yg + 32, "0"))
+        art.append(f"TEXT {g0 + 28} {yg + 40} Left 1 ;GND")
+    # the blocks, drawn with plain lines: outline, pins on the top edge (and GND at the bottom), name
+    bname = BOARDS.get(board.lower(), board) if board else "Arduino"
+    blocks = {}
+    for c, X in zip(cols, xs):
+        g = _group(c["parts"][0])
+        if g:
+            blocks.setdefault(g, []).append((c, X))
+    for g, members in blocks.items():
+        x1 = members[0][1] - 224
+        x2 = members[-1][1] + 128
+        art.append(f"RECTANGLE Normal {x1} {edge} {x2} {bottom} {1 if g == 'Arduino' else 2}")
+        if g == "Arduino":   # a board look: the USB socket on the left edge
+            art += [f"RECTANGLE Normal {x1 - 80} {edge + 32} {x1} {edge + 96} 0",
+                    f"TEXT {x1 - 64} {edge + 64} Left 1 ;USB"]
+        pins = []
+        for c, X in members:
+            if c["parts"][0].a != "GND":
+                pins.append((X, c["parts"][0].a))
+            pins += [(X - TAP, n) for _, n in c["taps"]]
+        for px, n in pins:
+            name = (("D" + n) if n.isdigit() else n) if g == "Arduino" else sh.pin_names.get((g, n), n)
+            art += [f"RECTANGLE Normal {px - 8} {edge - 8} {px + 8} {edge + 8} 0",
+                    f"TEXT {px + 14} {edge + 22} Left 1 ;{name}"]
+        gx = next((X for c, X in members if c["parts"][-1].b == "GND"), None)
+        if gx is not None:
+            art += [f"RECTANGLE Normal {gx - 8} {bottom - 8} {gx + 8} {bottom + 8} 0",
+                    f"TEXT {gx + 14} {bottom + 30} Left 1 ;GND"]
+        words, rows = (f"{bname} board" if g == "Arduino" else f"{g} module").split(), [""]
+        for w in words:                              # wrap the name to fit the margin
+            rows[-1:] = [rows[-1] + " " + w] if len(rows[-1] + w) < 14 else [rows[-1], w]
+        ty = max([y0 + ROW * r for c, _ in members for r, _ in c["taps"]], default=edge + 88) + 48
+        for k, t in enumerate(r.strip() for r in rows if r.strip()):   # below any tap wire
+            art.append(f"TEXT {x1 + 16} {ty + 30 * k} Left 2 ;{t}")
+    lines = ["Version 4", f"SHEET 1 {W} {max(yd.values(), default=yg) + 520}"]
     lines += [f"WIRE {a} {b} {c} {d}" for a, b, c, d in wires]
     lines += [f"FLAG {a} {b} {n}" for a, b, n in flags]
-    lines += syms
-    bname = BOARDS.get(board.lower(), board) if board else "Arduino"
+    lines += syms + art
     lines.append(f"TEXT 96 48 Left 3 ;{sh.title}")
-    lines.append(f"TEXT 96 96 Left 1 ;{bname} pins: OUTPUT pin = 5 V source, INPUT pin (ADC) = 100Meg to GND. "
+    lines.append(f"TEXT 96 96 Left 1 ;Inside the board: an OUTPUT pin is a 5 V source, an INPUT pin (ADC) is 100Meg to GND. "
                  "Press Run, then click a wire to see its voltage.")
-    y = ylow + 96 + BUS * len(dnets) + 48
+    y = max(yd.values(), default=yg) + 96
     for p in sh.parts:
         if p.caption:
             cap = ("Arduino " + p.caption.replace(" high", " HIGH = 5 V").replace(" input", " input (ADC)")
@@ -426,7 +500,7 @@ LT_BG, LT_SYM, LT_WIRE, LT_TXT = "#c0c0c0", "#00007f", "#0000c8", "#0000ff"
 def asc_svg(asc: str) -> str:
     """Draw an .asc file as LTspice shows it (grey sheet, navy symbols, blue wires and comments,
     black net labels and directives, ground triangles, junction dots): same geometry as the file."""
-    wires, flags, syms, texts = [], [], [], []
+    wires, flags, syms, texts, art = [], [], [], [], []
     cur = None
     for l in asc.splitlines():
         f = l.split(" ")
@@ -439,15 +513,24 @@ def asc_svg(asc: str) -> str:
             syms.append(cur)
         elif f[0] == "SYMATTR" and cur is not None:
             cur["name" if f[1] == "InstName" else "value" if f[1] == "Value" else f[1]] = " ".join(f[2:])
+        elif f[0] in ("RECTANGLE", "LINE"):     # plain drawing: no current, just the picture
+            art.append((f[0], *map(int, f[2:6]), int(f[6]) if len(f) > 6 else 0))
         elif f[0] == "TEXT":
             texts.append((int(f[1]), int(f[2]), int(f[4]), " ".join(f[5:])))
-    xs = [v for w in wires for v in (w[0], w[2])] + [s["x"] + 40 for s in syms] + [t[0] for t in texts] + [96]
+    xs = [v for w in wires for v in (w[0], w[2])] + [s["x"] + 40 for s in syms] + [t[0] for t in texts] + [96] + [r[3] for r in art]
     ys = [v for w in wires for v in (w[1], w[3])] + [t[1] for t in texts] + [32]
     W = max(xs + [t[0] + 9 * len(t[3]) for t in texts]) + 60
     H = max(ys) + 50
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
          f'style="background:{LT_BG};font-family:Arial,Helvetica,sans-serif">',
          f'<rect width="{W}" height="{H}" fill="{LT_BG}"/>']
+    for kind, a, b, c, d, style in art:
+        dash = ' stroke-dasharray="12 8"' if style == 2 else ""
+        if kind == "LINE":
+            o.append(f'<line x1="{a}" y1="{b}" x2="{c}" y2="{d}" stroke="{LT_SYM}" stroke-width="2"{dash}/>')
+        else:
+            o.append(f'<rect x="{min(a, c)}" y="{min(b, d)}" width="{abs(c - a)}" height="{abs(d - b)}" fill="none" '
+                     f'stroke="{LT_SYM}" stroke-width="{3 if style == 1 else 2}"{dash}/>')
     for a, b, c, d in wires:
         o.append(f'<line x1="{a}" y1="{b}" x2="{c}" y2="{d}" stroke="{LT_WIRE}" stroke-width="2.5"/>')
     ends = {}
