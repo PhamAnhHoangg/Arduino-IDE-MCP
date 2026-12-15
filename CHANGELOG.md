@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.21.0
+- IDE add-on 0.6.0: the Ask Claude chat is removed (it needed Claude Code signed in on the PC; you work with Claude in the Claude app anyway). Dashboard buttons: Check wiring, Compile, Live plot, Simulate, Open in LTspice, Background.
+
 ## 0.20.5
 - LTspice drawing: the D7 and A0 wires carry their names again (plots read V(a0), V(d7), like the netlist); board outline solid and module outline dashed, the same in LTspice and the dashboard.
 

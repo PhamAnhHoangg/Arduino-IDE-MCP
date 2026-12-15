@@ -2293,7 +2293,7 @@ def _install_ide_addon() -> str:
              'ContentType="text/xml"/></Types>')
     import sys as _sys
     config = json.dumps({"python": _sys.executable, "server": str(Path(__file__).resolve()),
-                         "sketches": str(SCRATCH), "claude": shutil.which("claude") or ""})
+                         "sketches": str(SCRATCH)})
     with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", types)
         z.writestr("extension/config.json", config)
