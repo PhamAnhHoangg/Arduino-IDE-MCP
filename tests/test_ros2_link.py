@@ -115,3 +115,16 @@ def test_setup_adds_the_topics_the_sketch_declares(tmp_path):
 def test_diagnostics_never_stop_health():
     src = NODE.read_text()
     assert "never let /diagnostics stop /arduino/health" in src and "hardware_id=str(" in src
+
+
+def test_actuator_stays_ok_between_commands():
+    sys.path.insert(0, str(NODE.parent))
+    import arduino_bridge_node as n
+    c = n.BridgeCore({"led": {"kind": "actuator"}}, timeout=3)
+    c.feed("@PARTS led:a", now=0)
+    assert c.health(now=1)["led"]["state"] == "IDLE"
+    c.feed("@OK led", now=2)
+    for t in (4, 6, 8):
+        c.feed("@PARTS led:a", now=t)          # the board lists its parts every 2 s
+    assert c.health(now=9)["led"]["state"] == "OK"
+    assert c.health(now=20)["led"]["state"] == "SILENT"   # board went quiet

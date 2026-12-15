@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.22.2
+- ROS 2 health: an actuator (the LED) answers only when commanded, so it stays OK while the board is alive and lists it, instead of turning SILENT a few seconds after a command. Before its first command it shows IDLE ("ready, no command yet").
+
 ## 0.22.1
 - ROS 2: `ros2` setup also adds the topics the sketch itself declares (bridge.sensor/actuator), so the moisture detector gets /arduino/soil_raw and /arduino/soil_dry; the pretend board sends a raw 0-1023 value and a 0/1 dry flag for them. /arduino/health keeps publishing even if /diagnostics fails (it failed without a port in sim mode). `ros2` topics also shows /arduino/health.
 

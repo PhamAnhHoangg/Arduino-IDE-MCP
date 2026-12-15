@@ -99,6 +99,10 @@ class BridgeCore:
                 row.update(state="BY_EYE", why="can't report itself: check it is on the breadboard and wired")
             elif st and st.get("error"):
                 row.update(state="ERROR", why=f"board says: {st['error']}")
+            elif (kind == "actuator" and st and st.get("ok") and pid in self.declared
+                  and self.board_seen is not None and now - self.board_seen <= self.timeout):
+                # an actuator answers only when commanded: it stays OK while the board is alive and lists it
+                row.update(state="OK", why="")
             elif st and now - st["t"] <= self.timeout:
                 row.update(state="OK", why="")
                 if "value" in st:
@@ -109,6 +113,8 @@ class BridgeCore:
                 row.update(state="NO_BOARD", why="board sent nothing: wrong port, sketch without RosBridge, or not uploaded")
             elif pid not in self.declared:
                 row.update(state="NOT_IN_SKETCH", why="in the wiring but the sketch never reports it (no bridge.sensor/bridge.actuator for it)")
+            elif kind == "actuator" and self.board_seen is not None and now - self.board_seen <= self.timeout:
+                row.update(state="IDLE", why="ready, no command yet (send one to /arduino/%s/cmd)" % pid)
             else:
                 row.update(state="NEVER", why="sketch lists it but it never answered: not connected, wrong pin, or dead")
             if pid not in self.expected and self.expected and pid.split("_")[0] not in self.expected:
@@ -306,7 +312,7 @@ def run_ros(args, core: BridgeCore) -> int:
         def diagnostics(self, h):
             arr = DiagnosticArray()
             arr.header.stamp = self.get_clock().now().to_msg()
-            lvl = {"OK": DiagnosticStatus.OK, "BY_EYE": DiagnosticStatus.OK, "SILENT": DiagnosticStatus.WARN}
+            lvl = {"OK": DiagnosticStatus.OK, "BY_EYE": DiagnosticStatus.OK, "IDLE": DiagnosticStatus.OK, "SILENT": DiagnosticStatus.WARN}
             for pid, row in h.items():
                 arr.status.append(DiagnosticStatus(
                     level=lvl.get(row["state"], DiagnosticStatus.ERROR), name=f"arduino/{pid}",

@@ -268,7 +268,7 @@ def health_from_lines(parts: dict, lines: list[str], timeout: float = 3.0) -> di
     return c.health()
 
 
-ORDER = ["NO_BOARD", "NOT_IN_SKETCH", "NEVER", "ERROR", "SILENT", "BY_EYE", "OK"]
+ORDER = ["NO_BOARD", "NOT_IN_SKETCH", "NEVER", "ERROR", "SILENT", "BY_EYE", "IDLE", "OK"]
 FIX = {
     "NO_BOARD": "Is the board on this port, with a RosBridge sketch uploaded? Nothing came from it.",
     "NOT_IN_SKETCH": "Add it in the sketch: bridge.sensor()/bridge.actuator() + bridge.data()/ok()/error().",
@@ -281,13 +281,13 @@ FIX = {
 
 def report(title: str, parts: dict, health: dict, note: str) -> str:
     n_active = [p for p, v in health.items() if v["state"] != "BY_EYE"]
-    ok = [p for p in n_active if health[p]["state"] == "OK"]
+    ok = [p for p in n_active if health[p]["state"] in ("OK", "IDLE")]
     lines = [f"MISSING-PART CHECK {title}: {len(ok)} of {len(n_active)} parts that can report are answering ({note})"]
     for pid in sorted(health, key=lambda p: (ORDER.index(health[p]["state"]) if health[p]["state"] in ORDER else 0, p)):
         row = health[pid]
         val = f" = {row['value']:g}" if "value" in row else ""
         lines.append(f"  {row['state']:<13} {pid} ({row['label']}, {row['kind']}){val}  {row['why']}".rstrip())
-    bad = {row["state"] for row in health.values() if row["state"] not in ("OK",)}
+    bad = {row["state"] for row in health.values() if row["state"] not in ("OK", "IDLE")}
     fixes = [f"- {s}: {FIX[s]}" for s in ORDER if s in bad and s in FIX]
     if fixes:
         lines.append("FIX:")
