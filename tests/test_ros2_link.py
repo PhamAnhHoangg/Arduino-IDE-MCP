@@ -200,3 +200,14 @@ def test_view_action_in_tool_and_dashboard():
     js = (ROOT / "ide-extension" / "extension.js").read_text()
     assert 'data-a="rviz"' in js and 'action: "view"' in js
     assert (ROOT / "skills" / "ros2-live-view" / "SKILL.md").exists()
+
+
+def test_text_is_split_into_words_for_rviz():
+    v = _viz()
+    sc = v.split_words([dict(ns="t", id=1, type="text", pos=(0, 0, 0), scale=(0, 0, 0.01), rgba=(1, 1, 1, 1),
+                             text="ARDUINO MEGA 2560\nsoil 40 %")])
+    assert [d["text"] for d in sc] == ["ARDUINO", "MEGA", "2560", "soil", "40", "%"]
+    assert len({d["id"] for d in sc}) == 6
+    xs = [d["pos"][0] for d in sc[:3]]
+    assert xs == sorted(xs) and abs(sum(xs) / 3) < 0.01      # left to right, centred
+    assert sc[0]["pos"][2] > sc[3]["pos"][2]                  # first line above the second

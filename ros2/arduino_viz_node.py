@@ -182,6 +182,29 @@ def build_scene(parts: dict, values: dict, health: dict, cmds: dict, board: str 
     return out
 
 
+def split_words(scene: list) -> list:
+    """RViz2 on some PCs (WSLg) draws a text marker's spaces so wide that only one word shows. So every
+    word (and every line) becomes its own text marker, placed side by side along x."""
+    out = []
+    for d in scene:
+        if d["type"] != "text":
+            out.append(d)
+            continue
+        h = d["scale"][2]
+        lines = d["text"].split("\n")
+        for li, line in enumerate(lines):
+            words = line.split()
+            cw = 0.55 * h                                   # about one character wide
+            width = sum(len(w) for w in words) * cw + max(len(words) - 1, 0) * cw
+            x = d["pos"][0] - width / 2
+            z = d["pos"][2] + (len(lines) - 1 - li) * 1.3 * h
+            for k, w in enumerate(words):
+                out.append(dict(d, id=d["id"] * 1000 + li * 40 + k, text=w,
+                                pos=(x + len(w) * cw / 2, d["pos"][1], z)))
+                x += (len(w) + 1) * cw
+    return out
+
+
 def rviz_config(camera: bool, gazebo: bool = False) -> str:
     """An RViz2 config: dark background, the markers, and a picture panel per camera."""
     cams = ([("Webcam", "/arduino/camera/image_raw")] if camera else []) + \
@@ -345,7 +368,7 @@ def run_ros(args) -> int:
         def draw(self):
             arr = MarkerArray()
             stamp = self.get_clock().now().to_msg()
-            for d in build_scene(parts, self.values, self.health, self.cmds, args.board, time.time() - self.t0):
+            for d in split_words(build_scene(parts, self.values, self.health, self.cmds, args.board, time.time() - self.t0)):
                 m = Marker()
                 m.header.frame_id, m.header.stamp = FRAME, stamp
                 m.ns, m.id, m.type, m.action = d["ns"], d["id"], TYPES[d["type"]], Marker.ADD

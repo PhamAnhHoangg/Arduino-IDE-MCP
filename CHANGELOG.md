@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.23.4
+- RViz2 text fix: on some PCs (WSLg) RViz drew only one word of each label. Every word is now its own marker, so labels like "ARDUINO MEGA 2560", "soil 28.4 %" and the status list show in full.
+
 ## 0.23.3
 - Gazebo camera aims at the middle of the whole build (board, module and LED all in the picture).
 
