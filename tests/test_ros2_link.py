@@ -211,3 +211,26 @@ def test_text_is_split_into_words_for_rviz():
     xs = [d["pos"][0] for d in sc[:3]]
     assert xs == sorted(xs) and abs(sum(xs) / 3) < 0.01      # left to right, centred
     assert sc[0]["pos"][2] > sc[3]["pos"][2]                  # first line above the second
+
+
+def test_view_command_keeps_ros_env_in_foreground(tmp_path, monkeypatch):
+    """`source x && cd y && gz sim &` would put the source in the background job: the viz node then runs
+    without ROS 2. The setup must end with `;` before the background jobs start."""
+    import ros2_tools as rt
+    ros = tmp_path / "ros2"
+    ros.mkdir()
+    (ros / "parts.json").write_text(json.dumps([{"id": "soil", "kind": "sensor"}]))
+    seen = {}
+
+    class P:
+        pid, returncode = 1, None
+        def __init__(self, cmd, **kw): seen["cmd"] = cmd
+        def poll(self): return None
+    monkeypatch.setattr(rt, "find_ros2", lambda: ["wsl", "-d", "X", "-e", "bash", "-lc"])
+    monkeypatch.setattr(rt.subprocess, "Popen", P)
+    monkeypatch.setattr(rt.time, "sleep", lambda s: None)
+    monkeypatch.setattr(rt, "_view_pidfile", lambda: tmp_path / "view.json")
+    rt.start_view(tmp_path, gazebo=True)
+    script = seen["cmd"][-1]
+    assert "|| exit 1;" in script and "gz sim -s" in script
+    assert script.index("|| exit 1;") < script.index("gz sim")

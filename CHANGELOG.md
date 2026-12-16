@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.23.5
+- Fixed: the live view with Gazebo did not start (the ROS 2 setup ran inside the background Gazebo job, so the view node had no ROS). Found and fixed on the PC.
+
 ## 0.23.4
 - RViz2 text fix: on some PCs (WSLg) RViz drew only one word of each label. Every word is now its own marker, so labels like "ARDUINO MEGA 2560", "soil 28.4 %" and the status list show in full.
 

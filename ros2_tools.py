@@ -253,9 +253,9 @@ def start_view(folder: Path, camera: int | None = None, gazebo: bool = False, ga
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     log = open(ros / "view.log", "w", encoding="utf-8")
     if base[0] == "wsl":
-        cmd = base + [f"source /opt/ros/{DISTRO}/setup.bash && cd '{wsl_path(ros)}' && {script}"]
+        cmd = base + [f"source /opt/ros/{DISTRO}/setup.bash && cd '{wsl_path(ros)}' || exit 1; {script}"]
     else:
-        cmd = ["bash", "-lc", f"cd '{ros}' && {script}"]
+        cmd = ["bash", "-lc", f"cd '{ros}' || exit 1; {script}"]
     p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, creationflags=flags, cwd=str(ros))
     _view_pidfile().write_text(json.dumps({"pid": p.pid, "wsl": base[0] == "wsl", "folder": str(folder)}))
     time.sleep(6)

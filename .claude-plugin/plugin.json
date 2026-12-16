@@ -1,6 +1,6 @@
 {
   "name": "arduino",
-  "version": "0.23.4",
+  "version": "0.23.5",
   "description": "Arduino for Claude: write, compile, upload, test and debug sketches on a real board (wraps arduino-cli). Skills: arduino-dev, board-serial, wiring-guide (3D wiring, dashboard, pro schematic + LTspice simulation), live-plot, ros2-live-view (live RViz2 / Gazebo 3D view with camera), library-update, forced-close-ide.",
   "author": { "name": "PhamAnhHoangg" },
   "homepage": "https://github.com/PhamAnhHoangg/Arduino-IDE-MCP",
