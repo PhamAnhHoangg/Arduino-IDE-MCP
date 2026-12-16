@@ -34,7 +34,7 @@ BOARDS = {"mega": ("ARDUINO MEGA 2560", 0.1016, 0.0533), "uno": ("ARDUINO UNO", 
 STATE_RGB = {"OK": (0.18, 0.8, 0.35), "IDLE": (0.1, 0.7, 0.75), "BY_EYE": (0.6, 0.6, 0.6),
              "SILENT": (1.0, 0.6, 0.1), "ERROR": (0.95, 0.2, 0.2), "NEVER": (0.45, 0.45, 0.45),
              "NOT_IN_SKETCH": (0.45, 0.45, 0.45), "NO_BOARD": (0.45, 0.45, 0.45), "": (0.55, 0.55, 0.6)}
-GAP = 0.07          # metres between parts
+GAP = 0.15          # metres between parts (room for 3 labelled bars each)
 BAR_H = 0.06        # a full bar
 
 
@@ -75,7 +75,7 @@ def soil_rgb(pct: float) -> tuple:
 def world_sdf(parts: dict, board: str = "mega") -> str:
     """A Gazebo (Harmonic) world with the build on a table and a camera looking at it.
     The camera picture goes to the gz topic /arduino/gazebo/image (bridged to ROS 2)."""
-    scene = build_scene(parts, {}, {"x": {}}, {}, board)
+    scene = build_scene(parts, {}, {}, {}, board)
     for d in scene:                    # a real module board is green, not "unknown" grey
         if d["ns"] == "parts" and d["type"] == "cube":
             d["rgba"] = (0.1, 0.5, 0.25, 1)
@@ -158,50 +158,44 @@ def build_scene(parts: dict, values: dict, health: dict, cmds: dict, board: str 
                     out.append(dict(ns="probe", id=base + (k > 0), type="cube", pos=(x + 0.005 * k, y - 0.005, -0.02),
                                     scale=(0.003, 0.002, 0.04), rgba=(0.85, 0.7, 0.3, 1)))
             label = part.get("label") or root
-        out.append(dict(ns="labels", id=base, type="text", pos=(x, y - 0.035 - 0.014 * (i % 2), 0.004), scale=(0, 0, 0.011),
+        out.append(dict(ns="labels", id=base, type="text", pos=(x, y - 0.04, 0.0), scale=(0, 0, 0.009),
                         rgba=(1, 1, 1, 1), text=f"{label} [{state or '...'}]"))
         # one live bar per value that belongs to this part
         subs = [k for k in sorted(values) if k == root or k.split("_")[0] == root]
         for j, k in enumerate(subs):
             frac, txt = scale(k, values[k])
             hgt = max(BAR_H * frac, 0.001)
-            bx = x - 0.012 + 0.012 * j
+            bx = x - 0.035 + 0.035 * j
             hk = health.get(k, h).get("state", state)
             out.append(dict(ns="bars", id=base + j, type="cube", pos=(bx, y + 0.03, hgt / 2), scale=(0.008, 0.008, hgt),
                             rgba=(*STATE_RGB.get(hk, rgb), 0.95)))
             out.append(dict(ns="bars_frame", id=base + j, type="cube", pos=(bx, y + 0.03, BAR_H / 2),
                             scale=(0.009, 0.009, BAR_H), rgba=(1, 1, 1, 0.12)))
-            out.append(dict(ns="values", id=base + j, type="text", pos=(bx, y + 0.03, BAR_H + 0.01 + 0.012 * j),
-                            scale=(0, 0, 0.01), rgba=(1, 1, 0.6, 1), text=f"{k.split('_', 1)[-1] if k != root else root} {txt}"))
-            status.append(f"{k} {txt}")
+            out.append(dict(ns="values", id=base + j, type="text", pos=(bx, y + 0.03, BAR_H + 0.026),
+                            scale=(0, 0, 0.009), rgba=(1, 1, 0.6, 1),
+                            text=f"{k.split('_', 1)[-1] if k != root else root}\n{txt.replace(' ', '')}"))
+            status.append(f"{k}:{txt.replace(' ', '')}")
         if not subs:
-            status.append(f"{root} {state or '...'}")
-    right = bw / 2 + 0.04 + GAP * max(len(roots) - 1, 0)
-    out.append(dict(ns="status", id=0, type="text", pos=((-bw / 2 + right) / 2, 0, 0.13 + 0.006 * len(status)),
-                    scale=(0, 0, 0.011), rgba=(1, 1, 1, 1), text="\n".join(status) or "waiting for the board..."))
+            status.append(f"{root}:{state or '...'}")
+    out.append(dict(ns="status", id=0, type="text", pos=(-bw / 2 - 0.06, 0, 0.1),     # left of the board
+                    scale=(0, 0, 0.009), rgba=(1, 1, 1, 1), text="\n".join(status) or "waiting..."))
     return out
 
 
 def split_words(scene: list) -> list:
-    """RViz2 on some PCs (WSLg) draws a text marker's spaces so wide that only one word shows. So every
-    word (and every line) becomes its own text marker, placed side by side along x."""
+    """RViz2 on some PCs (WSLg) draws spaces in a text marker so wide that only one word shows, and words set
+    side by side in 3D run diagonally. So every word becomes its own marker, stacked downward from the text's
+    position at the same x: a label reads top to bottom from any angle, and labels never interleave."""
     out = []
     for d in scene:
         if d["type"] != "text":
             out.append(d)
             continue
         h = d["scale"][2]
-        lines = d["text"].split("\n")
-        for li, line in enumerate(lines):
-            words = line.split()
-            cw = 0.55 * h                                   # about one character wide
-            width = sum(len(w) for w in words) * cw + max(len(words) - 1, 0) * cw
-            x = d["pos"][0] - width / 2
-            z = d["pos"][2] + (len(lines) - 1 - li) * 1.3 * h
-            for k, w in enumerate(words):
-                out.append(dict(d, id=d["id"] * 1000 + li * 40 + k, text=w,
-                                pos=(x + len(w) * cw / 2, d["pos"][1], z)))
-                x += (len(w) + 1) * cw
+        words = d["text"].split()
+        for k, w in enumerate(words):
+            out.append(dict(d, id=d["id"] * 1000 + k, text=w,
+                            pos=(d["pos"][0], d["pos"][1], d["pos"][2] - k * 1.35 * h)))
     return out
 
 
@@ -254,13 +248,13 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 0.3
+      Distance: 0.5
       Focal Point:
-        X: 0.05
+        X: 0.07
         Y: 0
         Z: 0.02
-      Pitch: 0.75
-      Yaw: 4.2
+      Pitch: 0.45
+      Yaw: 4.71
       Name: Current View
       Target Frame: <Fixed Frame>
       Value: Orbit (rviz)

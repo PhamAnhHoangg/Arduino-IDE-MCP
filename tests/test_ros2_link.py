@@ -145,14 +145,14 @@ def test_live_view_scene_has_board_parts_bars_and_status():
     sc = v.build_scene(MOIST, {"soil": 80, "soil_raw": 200, "soil_dry": 0}, {"soil": {"state": "OK"}}, {"led": 1}, "mega")
     texts = [d.get("text", "") for d in sc]
     assert "ARDUINO MEGA 2560" in texts
-    assert any("soil 80.0 %" in t for t in texts) and any("raw 200" in t for t in texts)
+    assert any("80.0%" in t for t in texts) and any("raw\n200" in t for t in texts)
     assert sum(1 for d in sc if d["ns"] == "bars") == 3                     # soil, soil_dry, soil_raw under the soil part
     assert sum(1 for d in sc if d["ns"] == "parts") == 2                    # soil module + LED (sub-topics are not parts)
     led = next(d for d in sc if d["type"] == "sphere")
     assert led["rgba"][0] == 1.0                                            # lit
     soil = next(d for d in sc if d["ns"] == "parts" and d["type"] == "cube")
     assert soil["rgba"][2] > soil["rgba"][0]                                # wet = blue
-    assert next(d for d in sc if d["ns"] == "status")["text"].count("\n") == 3   # one line per value
+    assert next(d for d in sc if d["ns"] == "status")["text"].split("\n")[0] == "soil:80.0%"
 
 
 def test_led_auto_follows_dry_flag():
@@ -191,7 +191,7 @@ def test_viz_print_runs_without_ros(tmp_path):
     p.write_text(json.dumps(list(MOIST.values())))
     out = subprocess.run([sys.executable, str(NODE.parent / "arduino_viz_node.py"), "--print", "--parts", str(p),
                           "--values", '{"soil": 40}'], capture_output=True, text=True, timeout=30).stdout
-    assert "ARDUINO MEGA 2560" in out and "soil 40.0 %" in out
+    assert "ARDUINO MEGA 2560" in out and "40.0%" in out
 
 
 def test_view_action_in_tool_and_dashboard():
@@ -204,13 +204,19 @@ def test_view_action_in_tool_and_dashboard():
 
 def test_text_is_split_into_words_for_rviz():
     v = _viz()
-    sc = v.split_words([dict(ns="t", id=1, type="text", pos=(0, 0, 0), scale=(0, 0, 0.01), rgba=(1, 1, 1, 1),
-                             text="ARDUINO MEGA 2560\nsoil 40 %")])
-    assert [d["text"] for d in sc] == ["ARDUINO", "MEGA", "2560", "soil", "40", "%"]
-    assert len({d["id"] for d in sc}) == 6
-    xs = [d["pos"][0] for d in sc[:3]]
-    assert xs == sorted(xs) and abs(sum(xs) / 3) < 0.01      # left to right, centred
-    assert sc[0]["pos"][2] > sc[3]["pos"][2]                  # first line above the second
+    sc = v.split_words([dict(ns="t", id=1, type="text", pos=(0.1, 0, 0.05), scale=(0, 0, 0.01), rgba=(1, 1, 1, 1),
+                             text="ARDUINO MEGA 2560\nsoil:40%")])
+    assert [d["text"] for d in sc] == ["ARDUINO", "MEGA", "2560", "soil:40%"]
+    assert len({d["id"] for d in sc}) == 4
+    assert all(d["pos"][0] == 0.1 for d in sc)                       # one column, never diagonal
+    zs = [d["pos"][2] for d in sc]
+    assert zs == sorted(zs, reverse=True)                            # read top to bottom
+
+
+def test_gazebo_world_only_real_parts():
+    v = _viz()
+    sdf = v.world_sdf(MOIST, "mega")
+    assert sdf.count('name="parts_') == 2                            # soil module + LED, nothing extra
 
 
 def test_view_command_keeps_ros_env_in_foreground(tmp_path, monkeypatch):
