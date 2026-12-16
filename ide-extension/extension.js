@@ -121,17 +121,27 @@ const BG_PRESETS = {
 };
 const BG_PRESET_FILE = () => path.join(SKETCHES, "background-preset.txt");
 const BG_TINT_FILE = () => path.join(SKETCHES, "background-darken.txt");
+// Text over a picture stays readable whatever the picture: titles and tabs sit on a dark glass plate,
+// every word gets a dark outline (shadow), and the gradient title text becomes solid.
+const READABLE = `<style>
+html body header,html body nav{background:rgba(5,14,19,.78);backdrop-filter:blur(8px);border-radius:12px;margin:8px 12px 0}
+html body header{padding:12px 16px 8px}html body nav{padding:2px 10px;border-bottom:0}
+html body h1{background:none !important;color:#f2fbf9 !important;-webkit-text-fill-color:#f2fbf9}
+html body .sub,html body .mut,html body nav button{color:#cfe9e5 !important}html body nav button.on{color:#fff !important}
+html body :is(h1,h2,h3,p,li,span,b,a,button,label,td,th,div){text-shadow:0 1px 2px #000,0 0 4px rgba(0,0,0,.9),0 0 10px rgba(0,0,0,.6)}
+html body :is(section>p,section>ul,section>h3){background:rgba(5,14,19,.7);border-radius:8px;padding:4px 8px;display:block}
+</style>`;
 function backgroundCss() {
   const f = backgroundFile();
   if (!f) {
     let id = ""; try { id = fs.readFileSync(BG_PRESET_FILE(), "utf8").trim(); } catch (e) { }
-    return BG_PRESETS[id] ? `<style>html body{background:${BG_PRESETS[id][1]} fixed !important}</style>` : "";
+    return BG_PRESETS[id] ? `<style>html body{background:${BG_PRESETS[id][1]} fixed !important}</style>` + READABLE : "";
   }
   try {
     if (fs.statSync(f).size > 15 * 1024 * 1024) return "";
     const uri = `data:${BG_TYPES[path.extname(f).toLowerCase()]};base64,` + fs.readFileSync(f).toString("base64");
     let t = 0.74; try { t = Math.min(0.95, Math.max(0, parseFloat(fs.readFileSync(BG_TINT_FILE(), "utf8")))) || 0; } catch (e) { }
-    return `<style>html body{background:linear-gradient(rgba(7,19,26,${t.toFixed(2)}),rgba(7,19,26,${Math.min(0.95, t + 0.12).toFixed(2)})),url("${uri}") center/cover fixed no-repeat !important}</style>`;
+    return `<style>html body{background:linear-gradient(rgba(7,19,26,${t.toFixed(2)}),rgba(7,19,26,${Math.min(0.95, t + 0.12).toFixed(2)})),url("${uri}") center/cover fixed no-repeat !important}</style>` + READABLE;
   } catch (e) { return ""; }
 }
 
@@ -190,6 +200,59 @@ async function chooseBackground() {
 
 function refreshBackground() {
   if (panel && panelFolder) load(panelFolder);
+  if (ideBackground()) {      // the code editor shows the new picture after a reload of the window
+    vscode.window.setStatusBarMessage("Background: code editor updates after the IDE window reloads", 8000);
+    vscode.commands.executeCommand("workbench.action.reloadWindow").then(undefined, () => { });
+  }
+}
+
+// ---- the same picture behind the code editor ----
+// An add-on can't style the editor itself, so the IDE's own page (resources/app/lib/frontend/index.html)
+// gets one marked <link> to arduino-mcp-bg.css next to it (a backup of index.html is kept once). The CSS
+// holds the picture, darkened more than the dashboard so code colours stay sharp, plus a dark outline on
+// the code text. An IDE update replaces index.html; the add-on puts the link back on its next start.
+const IDE_MARK = "<!-- arduino-mcp-bg -->";
+function frontendDir() {
+  const c = [process.env.ARDUINO_MCP_IDE_FRONTEND, config.ide_frontend, path.join(path.dirname(process.execPath), "resources", "app", "lib", "frontend"),
+    vscode.env && vscode.env.appRoot && path.join(vscode.env.appRoot, "lib", "frontend")];
+  return c.find((d) => d && fs.existsSync(path.join(d, "index.html"))) || "";
+}
+function ideCss() {
+  const f = backgroundFile();
+  let id = ""; try { id = fs.readFileSync(BG_PRESET_FILE(), "utf8").trim(); } catch (e) { }
+  let bg = "";
+  if (f && fs.statSync(f).size <= 15 * 1024 * 1024) {
+    let t = 0.74; try { t = parseFloat(fs.readFileSync(BG_TINT_FILE(), "utf8")) || 0; } catch (e) { }
+    const d = Math.min(0.92, Math.max(0.8, t + 0.25)).toFixed(2);     // code: picture shows ~10-20 %
+    const uri = `data:${BG_TYPES[path.extname(f).toLowerCase()]};base64,` + fs.readFileSync(f).toString("base64");
+    bg = `linear-gradient(rgba(13,20,24,${d}),rgba(13,20,24,${d})),url("${uri}") center/cover fixed no-repeat`;
+  } else if (BG_PRESETS[id]) {
+    bg = BG_PRESETS[id][1] + " fixed";
+  }
+  if (!bg) return "/* arduino-mcp: no background chosen */\n";
+  return `/* arduino-mcp: your dashboard background behind the code editor */
+body .monaco-editor .overflow-guard{background:${bg} !important}
+body .monaco-editor,body .monaco-editor .monaco-editor-background,body .monaco-editor .margin,body .monaco-editor .inputarea.ime-input{background-color:transparent !important}
+body .monaco-editor .view-lines span,body .monaco-editor .line-numbers{text-shadow:0 0 2px #000,0 1px 2px #000,0 0 6px rgba(0,0,0,.7)}
+`;
+}
+function ideBackground() {     // returns true when something changed (the window needs a reload)
+  try {
+    const dir = frontendDir();
+    if (!dir) return false;
+    let changed = false;
+    const css = path.join(dir, "arduino-mcp-bg.css"), want = ideCss();
+    let have = ""; try { have = fs.readFileSync(css, "utf8"); } catch (e) { }
+    if (have !== want) { fs.writeFileSync(css, want); changed = true; }
+    const idx = path.join(dir, "index.html"), html = fs.readFileSync(idx, "utf8");
+    if (!html.includes(IDE_MARK) && html.includes("</head>")) {
+      const bak = idx + ".arduino-mcp.bak";
+      if (!fs.existsSync(bak)) fs.writeFileSync(bak, html);
+      fs.writeFileSync(idx, html.replace("</head>", `<link rel="stylesheet" href="./arduino-mcp-bg.css">${IDE_MARK}</head>`));
+      changed = true;
+    }
+    return changed;
+  } catch (e) { return false; }     // read-only install: the dashboard still has the picture
 }
 
 function withBar(html) {
@@ -309,6 +372,7 @@ async function openProject(dir) {
 
 function activate(context) {
   const sub = (x) => context.subscriptions.push(x);
+  if (ideBackground()) vscode.window.setStatusBarMessage("Arduino MCP: your background shows behind the code after the IDE restarts", 10000);
   sub(vscode.commands.registerCommand("arduinoMcp.dashboard", () => open()));
   sub(vscode.commands.registerCommand("arduinoMcp.checkWiring", () => check(sketchFolder())));
   sub(vscode.commands.registerCommand("arduinoMcp.openProject", openProject));
@@ -345,4 +409,5 @@ function activate(context) {
 
 function deactivate() { if (watcher) watcher.close(); }
 
-module.exports = { activate, deactivate, _withBar: withBar, _backgroundCss: backgroundCss, _chooseBackground: chooseBackground };
+module.exports = { activate, deactivate, _withBar: withBar, _backgroundCss: backgroundCss, _chooseBackground: chooseBackground,
+  _ideCss: ideCss, _ideBackground: ideBackground };

@@ -2292,8 +2292,10 @@ def _install_ide_addon() -> str:
              '<Default Extension=".js" ContentType="application/javascript"/><Default Extension=".vsixmanifest" '
              'ContentType="text/xml"/></Types>')
     import sys as _sys
+    exe = _ide_exe() if _sys.platform == "win32" else None
+    front = os.path.join(os.path.dirname(exe), "resources", "app", "lib", "frontend") if exe else ""
     config = json.dumps({"python": _sys.executable, "server": str(Path(__file__).resolve()),
-                         "sketches": str(SCRATCH)})
+                         "sketches": str(SCRATCH), "ide_frontend": front})
     with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", types)
         z.writestr("extension/config.json", config)

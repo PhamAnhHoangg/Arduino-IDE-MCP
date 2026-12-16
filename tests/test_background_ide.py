@@ -357,3 +357,31 @@ def test_dashboard_background_button_picture_darkness_presets(tmp_path):
     assert r["preset"] == "Background: Sunset" and "#2b1055" in r["presetCss"] and "data:image" not in r["presetCss"]
     assert "background.jpg" not in r["picLeft"] and pic.exists()     # our copy goes, the user's own file stays
     assert r["reset"] == "Background: teal dot grid" and r["resetCss"] == ""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_picture_also_behind_the_code_editor(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    (tmp_path / "Documents" / "arduino-mcp-sketches").mkdir(parents=True)
+    (tmp_path / "pics").mkdir()
+    pic = tmp_path / "pics" / "me.jpg"
+    pic.write_bytes(b"\xff\xd8\xff fake jpeg")
+    fe = tmp_path / "frontend"
+    fe.mkdir()
+    (fe / "index.html").write_text("<!DOCTYPE html><html><head><title>Arduino IDE</title></head><body></body></html>")
+    env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "ARDUINO_MCP_IDE_FRONTEND": str(fe)}
+    r = json.loads(subprocess.run(["node", str(root / "tests" / "js" / "bg_harness.js"), str(pic)], capture_output=True,
+                                  text=True, env=env, timeout=30, stdin=subprocess.DEVNULL).stdout.strip().splitlines()[-1])
+    assert "data:image/jpeg;base64," in r["ideCss"] and ".monaco-editor .overflow-guard" in r["ideCss"]
+    assert "rgba(13,20,24,0.80)" in r["ideCss"]                     # medium (0.55) + 0.25: code stays readable
+    assert "text-shadow" in r["ideCss"]
+    assert r["index"].count("arduino-mcp-bg.css") == 1 and "<!-- arduino-mcp-bg -->" in r["index"]
+    assert (fe / "index.html.arduino-mcp.bak").read_text().count("arduino-mcp") == 0   # untouched backup
+    assert r["again"] is False and "workbench.action.reloadWindow" in r["reloads"]
+    assert "no background" in r["ideCssReset"]
+
+
+def test_dashboard_text_stays_readable_over_a_picture():
+    js = (Path(__file__).resolve().parents[1] / "ide-extension" / "extension.js").read_text()
+    assert "const READABLE" in js and "text-shadow:0 1px 2px #000" in js and "backdrop-filter:blur(8px)" in js
+    assert "+ READABLE" in js

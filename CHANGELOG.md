@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.24.0
+- **Your background picture behind the code too** (IDE add-on 0.8.0): the picture you chose for the dashboard now also shows behind the code editor, darker there (about 10-20 % visible) so the code colours stay sharp, and code text gets a thin dark outline. The add-on adds one marked line to the Arduino IDE's own page (`resources/app/lib/frontend/index.html`, a backup is kept as `index.html.arduino-mcp.bak`) that loads `arduino-mcp-bg.css` next to it. After an IDE update it puts that line back on its next start. Choosing a new background reloads the IDE window.
+- **Text always readable over a picture:** the dashboard title and tabs sit on a dark glass panel, the title is solid white, every word gets a dark outline, and plain text blocks get a dark backing.
+
 ## 0.23.7
 - Gazebo camera a little closer with a wider lens, so the build fills the picture.
 
