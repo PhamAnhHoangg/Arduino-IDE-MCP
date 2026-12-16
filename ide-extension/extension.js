@@ -223,7 +223,7 @@ function ideCss() {
   let bg = "";
   if (f && fs.statSync(f).size <= 15 * 1024 * 1024) {
     let t = 0.74; try { t = parseFloat(fs.readFileSync(BG_TINT_FILE(), "utf8")) || 0; } catch (e) { }
-    const d = Math.min(0.92, Math.max(0.8, t + 0.25)).toFixed(2);     // code: picture shows ~10-20 %
+    const d = Math.min(0.93, Math.max(0.86, t + 0.35)).toFixed(2);    // code: picture shows ~7-14 %
     const uri = `data:${BG_TYPES[path.extname(f).toLowerCase()]};base64,` + fs.readFileSync(f).toString("base64");
     bg = `linear-gradient(rgba(13,20,24,${d}),rgba(13,20,24,${d})),url("${uri}") center/cover fixed no-repeat`;
   } else if (BG_PRESETS[id]) {
@@ -232,8 +232,10 @@ function ideCss() {
   if (!bg) return "/* arduino-mcp: no background chosen */\n";
   return `/* arduino-mcp: your dashboard background behind the code editor */
 body .monaco-editor .overflow-guard{background:${bg} !important}
-body .monaco-editor,body .monaco-editor .monaco-editor-background,body .monaco-editor .margin,body .monaco-editor .inputarea.ime-input{background-color:transparent !important}
-body .monaco-editor .view-lines span,body .monaco-editor .line-numbers{text-shadow:0 0 2px #000,0 1px 2px #000,0 0 6px rgba(0,0,0,.7)}
+body .monaco-editor,body .monaco-editor .monaco-editor-background,body .monaco-editor .inputarea.ime-input{background-color:transparent !important}
+body .monaco-editor .margin{background-color:rgba(13,20,24,.94) !important}
+body .monaco-editor .view-lines span{text-shadow:0 0 1px #000,0 0 2px #000,0 0 3px #000,0 0 8px rgba(0,0,0,.85)}
+body .monaco-editor .line-numbers{color:#9fb6b2 !important}
 `;
 }
 function ideBackground() {     // returns true when something changed (the window needs a reload)

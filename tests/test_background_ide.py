@@ -373,7 +373,7 @@ def test_picture_also_behind_the_code_editor(tmp_path):
     r = json.loads(subprocess.run(["node", str(root / "tests" / "js" / "bg_harness.js"), str(pic)], capture_output=True,
                                   text=True, env=env, timeout=30, stdin=subprocess.DEVNULL).stdout.strip().splitlines()[-1])
     assert "data:image/jpeg;base64," in r["ideCss"] and ".monaco-editor .overflow-guard" in r["ideCss"]
-    assert "rgba(13,20,24,0.80)" in r["ideCss"]                     # medium (0.55) + 0.25: code stays readable
+    assert "rgba(13,20,24,0.90)" in r["ideCss"]                     # medium (0.55) + 0.35: code stays readable
     assert "text-shadow" in r["ideCss"]
     assert r["index"].count("arduino-mcp-bg.css") == 1 and "<!-- arduino-mcp-bg -->" in r["index"]
     assert (fe / "index.html.arduino-mcp.bak").read_text().count("arduino-mcp") == 0   # untouched backup

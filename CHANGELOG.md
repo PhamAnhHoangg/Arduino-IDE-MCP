@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.24.1
+- Code over the picture easier to read: the editor is darkened more (picture about 7-14 % visible), the line-number strip is solid dark, and code text has a stronger dark outline, so grey comments and blue keywords stay clear on light parts of the picture.
+
 ## 0.24.0
 - **Your background picture behind the code too** (IDE add-on 0.8.0): the picture you chose for the dashboard now also shows behind the code editor, darker there (about 10-20 % visible) so the code colours stay sharp, and code text gets a thin dark outline. The add-on adds one marked line to the Arduino IDE's own page (`resources/app/lib/frontend/index.html`, a backup is kept as `index.html.arduino-mcp.bak`) that loads `arduino-mcp-bg.css` next to it. After an IDE update it puts that line back on its next start. Choosing a new background reloads the IDE window.
 - **Text always readable over a picture:** the dashboard title and tabs sit on a dark glass panel, the title is solid white, every word gets a dark outline, and plain text blocks get a dark backing.
