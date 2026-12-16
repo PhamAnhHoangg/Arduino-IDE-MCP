@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.23.7
+- Gazebo camera a little closer with a wider lens, so the build fills the picture.
+
 ## 0.23.6
 - RViz2 labels read cleanly: each label is a short column of words (top to bottom, same spot), so words never run diagonally or mix with the next label. Bars of a part sit further apart with their name and value above them; parts further apart; the status list sits left of the board; front camera view.
 - Gazebo: no extra block (sub-topics like soil_raw are not drawn as parts).

@@ -102,10 +102,10 @@ def world_sdf(parts: dict, board: str = "mega") -> str:
         <material><diffuse>0.45 0.32 0.22 1</diffuse><ambient>0.3 0.2 0.15 1</ambient></material></visual></link></model>
     <model name="project"><static>true</static>{''.join(boxes)}
     </model>
-    <model name="camera"><static>true</static><pose>{cx:.3f} -0.24 0.9 0 0.56 1.5708</pose>
+    <model name="camera"><static>true</static><pose>{cx:.3f} -0.2 0.87 0 0.55 1.5708</pose>
       <link name="link"><sensor name="cam" type="camera"><always_on>1</always_on><update_rate>10</update_rate>
         <topic>arduino/gazebo/image</topic>
-        <camera><horizontal_fov>1.0</horizontal_fov><image><width>640</width><height>480</height></image>
+        <camera><horizontal_fov>1.15</horizontal_fov><image><width>640</width><height>480</height></image>
           <clip><near>0.02</near><far>10</far></clip></camera></sensor></link></model>
   </world>
 </sdf>
